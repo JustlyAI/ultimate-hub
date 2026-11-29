@@ -273,13 +273,13 @@ async function readSandboxLock(path: string, log: Log): Promise<SandboxLock | nu
 
 /**
  * A sandbox's port can belong to any process, often one of another user that lsof cannot see, so the proof does not use
- * it. The launcher must run with its start time and our user, and an Ultimate must answer on the port at each check.
+ * it. The launcher must run with its start time and our user, and an Ultimate must answer on the port at each check;
+ * a guarded one answers 403, and then its proven forwarder (docs/sandbox.md) shows it.
  */
 async function sandboxRuns(lock: SandboxLock): Promise<boolean> {
   const found = await processOf(lock.pid).catch(() => null)
   if (found?.start !== lock.start || found.uid !== process.getuid!()) return false
   const status = await statusOf(lock.port)
-  // A guarded Ultimate answers Hub's status call with 403, so its proven forwarder shows it instead.
   return status === 'answers' || (status === 'refused' && (await forwarderProven(lock).catch(() => false)))
 }
 
@@ -424,7 +424,6 @@ async function request(
         path,
         method,
         signal,
-        agent: false,
         createConnection: () => socket,
         headers: { ...headers, Connection: 'close', ...(credential ? { 'X-Uh-Token': credential.token } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
       },

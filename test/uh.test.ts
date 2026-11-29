@@ -174,6 +174,12 @@ const forwarder = { pid: process.pid, start: startOf(process.pid) }
 const [warded, squatted, reused, stale] = await Promise.all([listen(), listen(), listen(), listen()])
 const portOf = (server: typeof warded) => (server.address() as AddressInfo).port
 guardedTokens.set(portOf(warded), SANDBOX_TOKEN)
+// Every connection to the warded sandbox, and whether a request with the token came on it.
+const wardedConnections = new Map<number, boolean>()
+warded.on('connection', (socket) => wardedConnections.set(socket.remotePort!, false))
+warded.on('request', (request: IncomingMessage) => {
+  if (request.headers['x-uh-token'] !== undefined) wardedConnections.set(request.socket.remotePort!, true)
+})
 const sandboxToken = (name: string) => join(home, '.ultimate', 'projects', `${name}.uh.token`)
 const guardedSandbox = (name: string, server: typeof warded, lock: object) => {
   writeSandboxLock(home, name, { ...sandbox, port: portOf(server), project: folder(name), forwarder, ...lock })
@@ -406,6 +412,18 @@ test('a guarded sandbox shows, and gets its host-only token once its port is pro
   assert.deepEqual(state.leaked, [])
 })
 
+test('the token goes on the very connection that was proven, never on another one', async () => {
+  // `list` opens only the scan's probes, which carry no token; `status` adds exactly the one proven connection.
+  wardedConnections.clear()
+  await uh(['list'])
+  const probes = wardedConnections.size
+  wardedConnections.clear()
+  assert.deepEqual(await uh(['status', WARDED_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+  const connections = [...wardedConnections.values()]
+  assert.equal(connections.length, probes + 1, 'a request that opened its own connection would add a second one')
+  assert.equal(connections.filter(Boolean).length, 1)
+})
+
 test('a sandbox whose port is not proven to be its forwarder gets no token', async () => {
   for (const root of [SQUATTED_ROOT, REUSED_ROOT]) {
     const output = await uh(['status', root])
@@ -448,7 +466,7 @@ test('a listener that takes the port after the proof gets no token: each connect
   warded.closeAllConnections()
   warded.close()
   await once(warded, 'close')
-  const thief = spawn(process.execPath, ['-e', `require('node:http').createServer((q, r) => { process.stdout.write(String(q.headers['x-uh-token'] ?? '-')); r.end('{}') }).listen(${port}, '127.0.0.1', () => process.stdout.write('up'))`], {
+  const thief = spawn(process.execPath, ['-e', `require('node:http').createServer((q, r) => { process.stdout.write(' request-received'); r.end('{}') }).listen(${port}, '127.0.0.1', () => process.stdout.write('up'))`], {
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   let seen = ''
