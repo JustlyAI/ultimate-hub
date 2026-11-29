@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { turnOf } from '../src/cli/uh.ts'
+import { createStatusPoller } from '../src/main/ultimate.ts'
 import { projectHome, sleep, startOf, until, writeLock, writeSandboxLock } from './support/fixtures.ts'
 
 const UH = join(import.meta.dirname, '../bin/uh.ts')
@@ -409,6 +410,16 @@ test('a guarded sandbox shows, and gets its host-only token once its port is pro
   assert.deepEqual(await uh(['read', WARDED_ROOT, '5']), { ok: true, state: 'idle', answer: 'Done.' })
   const sent = state.sandboxTokens.filter((token) => token !== undefined)
   assert.ok(sent.length >= 4 && sent.every((token) => token === SANDBOX_TOKEN))
+  assert.deepEqual(state.leaked, [])
+})
+
+test("the app's status poll gets a guarded sandbox's counts with its proven token", async () => {
+  process.env.HOME = home
+  const answered = new Promise<{ busy: number }>((done) =>
+    createStatusPoller((line) => assert.fail(line), (command) => done(command.status))([{ root: WARDED_ROOT, port: portOf(warded) }], () => undefined),
+  )
+  assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
+  assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
   assert.deepEqual(state.leaked, [])
 })
 

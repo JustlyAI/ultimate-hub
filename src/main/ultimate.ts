@@ -228,8 +228,8 @@ async function holdsSocket(owner: Proc, port: number, socket: Socket): Promise<b
 }
 
 /**
- * The token that a guarded instance's inbound guard asks of `uh`, or none. Only `uh` reads it: Hub's status poll never
- * sends it. A file that is a link, of another user, or readable by others is refused, as the guard refuses it.
+ * The token that a guarded instance's inbound guard asks of `uh` and Hub's status poll, or none; discovery never sends
+ * it. A file that is a link, of another user, or readable by others is refused, as the guard refuses it.
  *
  * A sandbox's token is the host-only file beside its lock, sent only once the port's listener is proven to be that
  * sandbox's forwarder; a lock with no forwarder gets no token. The sandbox's own home, which it can write, is never
@@ -652,7 +652,9 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
       if (last?.port === port && now - last.at < STATUS_INTERVAL_MS) continue
       asked.set(root, { port, at: now })
       const since = sinceOf(root)
-      readStatus(port, since)
+      // A guarded instance answers only with its token, proven on each connection as for `uh`.
+      readUhToken(root, port, log)
+        .then((credential) => readStatus(port, since, credential))
         .then((status) => answer({ type: 'status', root, port, since, status }))
         .catch((error) => log(`status ${root}: ${String(error)}`))
     }

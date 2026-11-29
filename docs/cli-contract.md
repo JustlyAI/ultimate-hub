@@ -110,7 +110,7 @@ An Ultimate whose extension refuses API requests that do not come from its own p
 - If the extension answers 403 for a missing or wrong token, `uh` gives `protocol`.
 - The extension should reread the file on each request so deleting it revokes access and writing a new token rotates it without a restart.
 - `uh` supports both older and batched subscription paths. An extension that admits only batched subscriptions needs a current Ultimate for `read` and `wait`.
-- The Hub app's status poll never reads or sends the token (`src/main/ultimate.ts` `readUhToken`, called only from `src/cli/uh.ts`).
+- The Hub app's status poll sends the token too, on the same terms as `uh` (`src/main/ultimate.ts` `readUhToken`), so a guarded instance's tab shows its counts. Hub's discovery probe never sends it.
 
 ## Known limits
 
