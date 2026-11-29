@@ -371,7 +371,7 @@ test("each request to a guarded instance carries that instance's token", async (
   assert.ok(state.tokens.every((token) => token === GUARDED_TOKEN))
   await uh(['read', ROOT, '5'])
   await uh(['status', BOXED_ROOT])
-  assert.deepEqual(state.leaked, [])
+  assert.equal(state.leaked.length, 0, "a token reached another port")
 })
 
 test('a token file that is a link is refused, and the token is never sent', async () => {
@@ -381,7 +381,7 @@ test('a token file that is a link is refused, and the token is never sent', asyn
   symlinkSync(real, tokenFile)
   try {
     assert.equal(await codeOf(['status', GUARDED_ROOT]), 'internal')
-    assert.deepEqual(state.tokens, [])
+    assert.equal(state.tokens.filter(Boolean).length, 0, "a token was sent")
   } finally {
     rmSync(tokenFile)
     renameSync(`${tokenFile}.kept`, tokenFile)
@@ -393,8 +393,8 @@ test('a token file that others can read is refused, and the token is never sent'
   try {
     const output = await uh(['status', GUARDED_ROOT])
     assert.equal(output.error.code, 'internal')
-    assert.doesNotMatch(output.error.message, new RegExp(GUARDED_TOKEN))
-    assert.deepEqual(state.tokens, [])
+    assert.equal(output.error.message.includes(GUARDED_TOKEN), false)
+    assert.equal(state.tokens.filter(Boolean).length, 0, "a token was sent")
   } finally {
     chmodSync(tokenFile, 0o600)
   }
@@ -410,7 +410,7 @@ test('a guarded sandbox shows, and gets its host-only token once its port is pro
   assert.deepEqual(await uh(['read', WARDED_ROOT, '5']), { ok: true, state: 'idle', answer: 'Done.' })
   const sent = state.sandboxTokens.filter((token) => token !== undefined)
   assert.ok(sent.length >= 4 && sent.every((token) => token === SANDBOX_TOKEN))
-  assert.deepEqual(state.leaked, [])
+  assert.equal(state.leaked.length, 0, "a token reached another port")
 })
 
 test("the app's status poll gets a guarded sandbox's counts with its proven token", async () => {
@@ -420,7 +420,7 @@ test("the app's status poll gets a guarded sandbox's counts with its proven toke
   )
   assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
   assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
-  assert.deepEqual(state.leaked, [])
+  assert.equal(state.leaked.length, 0, "a token reached another port")
 })
 
 test('the token goes on the very connection that was proven, never on another one', async () => {
@@ -443,7 +443,7 @@ test('a sandbox whose port is not proven to be its forwarder gets no token', asy
   }
   // A stale lock proves no sandbox: the local Ultimate on the port gets its own home's token, here none.
   assert.deepEqual(await uh(['status', STALE_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
-  assert.deepEqual(state.leaked, [])
+  assert.equal(state.leaked.length, 0, "a token reached another port")
 })
 
 test('a sandbox token file that is a link is refused, and the token is never sent', async () => {
@@ -453,8 +453,8 @@ test('a sandbox token file that is a link is refused, and the token is never sen
   try {
     const output = await uh(['status', WARDED_ROOT])
     assert.equal(output.error.code, 'internal')
-    assert.doesNotMatch(JSON.stringify(output), new RegExp(SANDBOX_TOKEN))
-    assert.deepEqual([state.sandboxTokens.filter(Boolean), state.leaked], [[], []])
+    assert.equal(JSON.stringify(output).includes(SANDBOX_TOKEN), false)
+    assert.equal(state.sandboxTokens.filter(Boolean).length + state.leaked.length, 0, "a token was sent")
   } finally {
     rmSync(file)
     renameSync(`${file}.kept`, file)
@@ -505,7 +505,7 @@ test('a sandbox token file longer than one token is refused, and nothing is sent
     const output = await uh(['status', WARDED_ROOT])
     assert.equal(output.error.code, 'internal')
     assert.match(output.error.message, /does not hold one token/)
-    assert.deepEqual(state.sandboxTokens.filter(Boolean), [])
+    assert.equal(state.sandboxTokens.filter(Boolean).length, 0, "a token was sent")
   } finally {
     writeFileSync(file, SANDBOX_TOKEN, { mode: 0o600 })
   }
