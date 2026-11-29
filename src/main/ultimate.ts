@@ -17,11 +17,14 @@ const WRITE_TIMEOUT_MS = 30000
 type Log = (line: string) => void
 type Listeners = Map<number, Set<number>>
 type Lock = { pid: number; port: number; project: string }
+/** A host process, named by its pid and the start time that tells it from a later process with the same pid. */
+type Proc = { pid: number; start: string }
 /**
  * The host lock of an Ultimate that runs in a sandbox, written by the host process that started the sandbox. Its format
  * is Hub's contract in docs/sandbox.md, so any sandbox can meet it. `restart` is null when Hub must not start it again.
+ * `forwarder` is the host process that holds the port for the sandbox, or null when the launcher did not prove one.
  */
-type SandboxLock = Lock & { start: string; restart: string[] | null }
+type SandboxLock = Lock & { start: string; restart: string[] | null; forwarder: Proc | null }
 
 function parseLock(text: string): Lock {
   const { pid, port, project } = JSON.parse(text)
@@ -36,11 +39,21 @@ const oneSpace = (text: string) => text.trim().split(/\s+/).join(' ')
 
 export function parseSandboxLock(text: string): SandboxLock {
   const lock = parseLock(text)
-  const { start, restart } = JSON.parse(text)
+  const { start, restart, forwarder } = JSON.parse(text)
   if (typeof start !== 'string' || start.trim() === '') throw new Error('sandbox lock has no start time')
   // A missing and a null restart both mean that Hub must not start the sandbox again.
   if (restart != null && !isCommand(restart)) throw new Error('sandbox lock has no valid restart command')
-  return { ...lock, start: oneSpace(start), restart: restart ?? null }
+  if (
+    forwarder != null &&
+    (!Number.isSafeInteger(forwarder.pid) || forwarder.pid < 1 || typeof forwarder.start !== 'string' || forwarder.start.trim() === '')
+  )
+    throw new Error('sandbox lock has no valid forwarder')
+  return {
+    ...lock,
+    start: oneSpace(start),
+    restart: restart ?? null,
+    forwarder: forwarder == null ? null : { pid: forwarder.pid, start: oneSpace(forwarder.start) },
+  }
 }
 
 /** A missing lock is normal. A bad lock is logged. Both mean that the project is not running. */
@@ -112,48 +125,96 @@ export async function findProject(chosen: string): Promise<{ root: string; ran: 
 
 const SANDBOX_LOCK = '.sandbox.lock'
 
-async function readLocks(log: Log): Promise<{ locks: Lock[]; sandboxes: SandboxLock[] }> {
+/** Each lock with `file`, its path. */
+async function readLocks(log: Log): Promise<{ locks: (Lock & { file: string })[]; sandboxes: (SandboxLock & { file: string })[] }> {
   const directory = projectsFolder()
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
+  const withFile = async <T>(file: string, read: Promise<T | null>) => {
+    const lock = await read
+    return lock && { ...lock, file }
+  }
   const [locks, sandboxes] = await Promise.all([
-    Promise.all(entries.filter((entry) => entry.isDirectory()).map(({ name }) => readLock(join(directory, name, 'ultimate.lock'), parseLock, log))),
     Promise.all(
-      entries.filter((entry) => entry.isFile() && entry.name.endsWith(SANDBOX_LOCK)).map(({ name }) => readSandboxLock(join(directory, name), log)),
+      entries
+        .filter((entry) => entry.isDirectory())
+        .map(({ name }) => join(directory, name, 'ultimate.lock'))
+        .map((file) => withFile(file, readLock(file, parseLock, log))),
+    ),
+    Promise.all(
+      entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith(SANDBOX_LOCK))
+        .map(({ name }) => join(directory, name))
+        .map((file) => withFile(file, readSandboxLock(file, log))),
     ),
   ])
   return { locks: locks.filter((lock) => lock !== null), sandboxes: sandboxes.filter((lock) => lock !== null) }
 }
 
 export const UH_TOKEN_FILE = 'uh.token'
+/** A sandbox's token sits beside its lock, `<name>.uh.token` for `<name>.sandbox.lock`, where no sandbox mount reaches. */
+const SANDBOX_UH_TOKEN = '.uh.token'
+
+/** One descriptor, opened without following a link, is checked and read, so the file cannot change in between. */
+async function readTokenFile(path: string): Promise<string | undefined> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return null
+    throw new Error(`${path} is not an owner-only file.`)
+  })
+  if (!file) return undefined
+  try {
+    const found = await file.stat()
+    if (!found.isFile() || found.uid !== process.getuid!() || (found.mode & 0o077) !== 0) throw new Error(`${path} is not an owner-only file.`)
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(80), 0, 80, 0)
+    return buffer.subarray(0, bytesRead).toString('utf8').trim()
+  } finally {
+    await file.close()
+  }
+}
+
+/** The pids that listen on `port`. A failed lsof proves nothing, so it throws. */
+async function listenersOf(port: number): Promise<number[]> {
+  const output = await query(LSOF, ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'])
+  return [...new Set(output.split('\n').filter((line) => line.startsWith('p')).map((line) => Number(line.slice(1))))]
+}
+
+const isOurs = async ({ pid, start }: Proc) => {
+  const found = await processOf(pid)
+  return found?.start === start && found.uid === process.getuid!()
+}
 
 /**
- * The token that a guarded instance's inbound guard asks of `uh`, from the home whose lock names the root and the
- * port it runs on, the running Ultimate's own; a moved clone can leave an older home with the same root. No file means
- * no token. A file that is a link, of another user, or readable by others is refused, as the guard refuses it. Only `uh`
- * reads it: Hub's status poll never sends it. A sandbox has no local home, so it never gets a token.
+ * Whether the port's only listener is the sandbox's own forwarder: the launcher of the lock runs with its start time, the
+ * forwarder it recorded runs with its start time, both as our user, and no other process listens on the port. A pid
+ * that was reused has another start time, and a stale lock has a launcher that is gone.
+ */
+export async function forwarderProven(lock: SandboxLock): Promise<boolean> {
+  if (!lock.forwarder || !(await isOurs(lock)) || !(await isOurs(lock.forwarder))) return false
+  const pids = await listenersOf(lock.port)
+  return pids.length === 1 && pids[0] === lock.forwarder.pid
+}
+
+/**
+ * The token that a guarded instance's inbound guard asks of `uh`, or none. Only `uh` reads it: Hub's status poll never
+ * sends it. A file that is a link, of another user, or readable by others is refused, as the guard refuses it.
+ *
+ * A sandbox's token is the host-only file beside its lock, sent only once the port's listener is proven to be that
+ * sandbox's forwarder; a lock with no forwarder gets no token. The sandbox's own home, which it can write, is never
+ * read, even when its `ultimate.lock` names the root. Any other Ultimate's token is in the home whose lock names the root and the port, with the lock's process
+ * listening there; a moved clone can leave an older home with the same root. Each call proves again, so a caller that
+ * runs long asks before each request.
  */
 export async function readUhToken(root: string, port: number, log: Log): Promise<string | undefined> {
-  const directory = projectsFolder()
-  const entries = await readdir(directory, { withFileTypes: true }).catch(() => [])
-  for (const { name } of entries.filter((entry) => entry.isDirectory())) {
-    const lock = await readLock(join(directory, name, 'ultimate.lock'), parseLock, log)
-    if (lock?.project !== root || lock.port !== port) continue
-    const path = join(directory, name, UH_TOKEN_FILE)
-    // One descriptor, opened without following a link, is checked and read, so the file cannot change in between.
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null
-      throw new Error(`${path} is not an owner-only file.`)
-    })
-    if (!file) return undefined
-    try {
-      const found = await file.stat()
-      if (!found.isFile() || found.uid !== process.getuid!() || (found.mode & 0o077) !== 0) throw new Error(`${path} is not an owner-only file.`)
-      return (await file.readFile('utf8')).trim()
-    } finally {
-      await file.close()
-    }
+  const { locks, sandboxes } = await readLocks(log)
+  const launched = sandboxes.filter((lock) => lock.project === root)
+  if ((await Promise.all(launched.map(isOurs))).some(Boolean)) {
+    const lock = launched.find((candidate) => candidate.port === port)
+    if (lock && !lock.forwarder) return undefined
+    if (!lock || !(await forwarderProven(lock))) throw new Error(`Hub could not prove that port ${port} is the sandbox of ${root}, so it sent no token.`)
+    return readTokenFile(lock.file.slice(0, -SANDBOX_LOCK.length) + SANDBOX_UH_TOKEN)
   }
-  return undefined
+  const lock = locks.find((candidate) => candidate.project === root && candidate.port === port)
+  if (!lock || !(await listenersOf(port)).includes(lock.pid)) return undefined
+  return readTokenFile(join(dirname(lock.file), UH_TOKEN_FILE))
 }
 
 /**
@@ -177,7 +238,9 @@ async function readSandboxLock(path: string, log: Log): Promise<SandboxLock | nu
  */
 async function sandboxRuns(lock: SandboxLock): Promise<boolean> {
   const found = await processOf(lock.pid).catch(() => null)
-  return found?.start === lock.start && found.uid === process.getuid!() && (await statusAnswers(lock.port))
+  if (found?.start !== lock.start || found.uid !== process.getuid!()) return false
+  // A guarded Ultimate refuses Hub's status call, so its proven forwarder shows it instead.
+  return (await statusAnswers(lock.port)) || (await forwarderProven(lock).catch(() => false))
 }
 
 /** Local locks whose process owns the lock's port. While a project starts, its lock can hold a port that another project owns. */

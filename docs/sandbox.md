@@ -47,12 +47,21 @@ Write it to `~/.ultimate/projects/<any-name>.sandbox.lock`, beside the project f
 | `port` | The port on the host where Ultimate answers, on `127.0.0.1`. |
 | `project` | The absolute real path of the project on the host, with no symbolic links. Hub resolves it again and keys the tab by it. If the folder does not exist, Hub ignores the lock. |
 | `restart` | Optional. The command that starts the launcher again: an absolute program, then its arguments, all strings. A missing `restart` and `null` mean the same: Hub must not start this sandbox again. |
+| `forwarder` | Optional. `{"pid": …, "start": …}` of the host process that holds the port for the sandbox (for Docker Sandboxes, the `sbx` daemon), with its start time as for `start`. Write it only after the sandbox tool says it publishes this port for this sandbox and that process is the port's only listener. Hub needs it to send a token (below). |
 
 Hub ignores other fields.
 
+## A guarded Ultimate in a sandbox
+
+An Ultimate that refuses requests from outside its page (see Requirements) admits `uh` with a token (`docs/cli-contract.md`). For a sandbox, the token is the file `<name>.uh.token` beside `<name>.sandbox.lock`, never a file in the sandbox's project home, which the sandbox can write. Keep that folder out of every sandbox mount, so the guest can neither read nor plant the file.
+
+Before each `uh` command, `uh` proves that the port is the sandbox's: the launcher runs with its start time, the `forwarder` runs with its start time, both as your user, and the forwarder is the only process that listens on the port. Only then does it read the token and send it. A lock without `forwarder` gets no token. A lock whose port another process holds, or whose forwarder pid now belongs to a later process, makes `uh` stop with `internal` and send nothing. While a lock of the root has a live launcher, `uh` never reads the token of the sandbox's own home, even when an `ultimate.lock` there names the root.
+
+Such an Ultimate refuses Hub's status call, so Hub also shows a sandbox whose launcher runs and whose port is proven to be its forwarder.
+
 ## What Hub does
 
-- **Show.** At each scan, about once a second, Hub shows the project when the launcher runs with that start time and with your user, and Ultimate's status action answers on the port. When Ultimate stops answering, the tab goes, even if the launcher still runs.
+- **Show.** At each scan, about once a second, Hub shows the project when the launcher runs with that start time and with your user, and Ultimate's status action answers on the port, or its forwarder is proven (above). When Ultimate stops answering, the tab goes, even if the launcher still runs.
 - **Pause.** Hub saves `restart` in its `tabs.json`, then sends SIGTERM to the launcher. If the lock has no `restart`, Hub refuses Pause.
 - **Start.** Hub runs the saved `restart` with no shell, detached, in the project folder, with the login shell's `PATH` and with no `ULTIMATE_HOME` or `ULTIMATE_PORT`. If that process exits before a new sandbox lock proves the sandbox, the start failed. So `restart` must run the launcher, not a command that exits at once.
 - **Close.** Hub sends SIGTERM to the launcher.
