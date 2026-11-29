@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { turnOf } from '../src/cli/uh.ts'
-import { projectHome, startOf, writeLock, writeSandboxLock } from './support/fixtures.ts'
+import { projectHome, sleep, startOf, until, writeLock, writeSandboxLock } from './support/fixtures.ts'
 
 const UH = join(import.meta.dirname, '../bin/uh.ts')
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'uh-test-home-')))
@@ -429,6 +429,56 @@ test('a sandbox token file that is a link is refused, and the token is never sen
   } finally {
     rmSync(file)
     renameSync(`${file}.kept`, file)
+  }
+})
+
+test('a listener that takes the port after the proof gets no token: each connection is proven again', async () => {
+  // `uh send` proves the port, then waits for the prompt on stdin; the guest's listener is replaced in between.
+  const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', UH, 'send', WARDED_ROOT, '5', '--key', 'swap'], {
+    env: { HOME: home, PATH: process.env.PATH },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => (stdout += chunk))
+  const port = portOf(warded)
+  // The scan's status probe reaches the sandbox before `send` asks for its prompt, so its token is already proven.
+  const probes = state.sandboxTokens.length
+  await until('the scan to probe the sandbox', () => state.sandboxTokens.length > probes)
+  await sleep(1500)
+  warded.closeAllConnections()
+  warded.close()
+  await once(warded, 'close')
+  const thief = spawn(process.execPath, ['-e', `require('node:http').createServer((q, r) => { process.stdout.write(String(q.headers['x-uh-token'] ?? '-')); r.end('{}') }).listen(${port}, '127.0.0.1', () => process.stdout.write('up'))`], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  let seen = ''
+  thief.stdout.on('data', (chunk) => (seen += chunk))
+  try {
+    await until('the replacement listener', () => seen.startsWith('up'))
+    child.stdin.end('Go.')
+    await once(child, 'exit')
+    const output = JSON.parse(stdout)
+    assert.equal(output.ok, false)
+    assert.match(output.error.message, /could not prove that port \d+ is the instance the token is for/)
+    assert.equal(seen, 'up', 'the replacement listener got no request at all')
+  } finally {
+    thief.kill()
+    await once(thief, 'exit')
+    warded.listen(port, '127.0.0.1')
+    await once(warded, 'listening')
+  }
+})
+
+test('a sandbox token file longer than one token is refused, and nothing is sent', async () => {
+  const file = sandboxToken('warded')
+  writeFileSync(file, `${SANDBOX_TOKEN}\n${'0'.repeat(80)}`, { mode: 0o600 })
+  try {
+    const output = await uh(['status', WARDED_ROOT])
+    assert.equal(output.error.code, 'internal')
+    assert.match(output.error.message, /does not hold one token/)
+    assert.deepEqual(state.sandboxTokens.filter(Boolean), [])
+  } finally {
+    writeFileSync(file, SANDBOX_TOKEN, { mode: 0o600 })
   }
 })
 

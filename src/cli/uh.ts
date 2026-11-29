@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import {
   type AssistantMessage,
   type Conversation,
+  type Credential,
   type OpenQuestion,
   UltimateError,
   createConversation,
@@ -47,8 +48,8 @@ export function turnOf(conversation: Conversation, questions: OpenQuestion[], me
 }
 
 type Options = { key?: string; title?: string; timeout?: string }
-/** `token` is the guarded instance's token for `uh`, absent for any other Ultimate. */
-type Input = { port: number; root: string; conversation: number; options: Options; stdin: () => Promise<string>; token?: string }
+/** `credential` is the guarded instance's token for `uh` with the proof of each connection, absent for any other Ultimate. */
+type Input = { port: number; root: string; conversation: number; options: Options; stdin: () => Promise<string>; credential?: Credential }
 type Spec = { positionals: number; options: (keyof Options)[]; run(input: Input): Promise<Record<string, unknown>> }
 
 const log = (line: string) => process.stderr.write(`${line}\n`)
@@ -60,8 +61,8 @@ async function running() {
   return instances
 }
 
-async function readTurn(port: number, id: number, token: string | undefined): Promise<Turn> {
-  const [live, messages] = await Promise.all([readLive(port, true, token), readAssistantMessages(port, id, token)])
+async function readTurn(port: number, id: number, credential: Credential | undefined): Promise<Turn> {
+  const [live, messages] = await Promise.all([readLive(port, true, credential), readAssistantMessages(port, id, credential)])
   const conversation = live.conversations.find((candidate) => candidate.id === id)
   if (!conversation) throw new Failure('not_found', 'Unknown conversation')
   return turnOf(conversation, live.questions, messages)
@@ -81,49 +82,49 @@ const commands: Record<string, Spec> = {
   status: {
     positionals: 1,
     options: [],
-    run: async ({ port, token }) => {
-      const { busy, questions, failures } = await readStatus(port, undefined, token)
+    run: async ({ port, credential }) => {
+      const { busy, questions, failures } = await readStatus(port, undefined, credential)
       return { busy, questions, failures }
     },
   },
   conversations: {
     positionals: 1,
     options: [],
-    run: async ({ port, token }) => ({
-      conversations: (await readLive(port, false, token)).conversations.map(({ id, title, busy }) => ({ id, title, busy })),
+    run: async ({ port, credential }) => ({
+      conversations: (await readLive(port, false, credential)).conversations.map(({ id, title, busy }) => ({ id, title, busy })),
     }),
   },
   new: {
     positionals: 1,
     options: ['key', 'title'],
-    run: async ({ port, root, options, token }) => ({
-      conversation: await once(keyOf(options), JSON.stringify(['new', root, options.title ?? null]), () => createConversation(port, options.title, token)),
+    run: async ({ port, root, options, credential }) => ({
+      conversation: await once(keyOf(options), JSON.stringify(['new', root, options.title ?? null]), () => createConversation(port, options.title, credential)),
     }),
   },
   send: {
     positionals: 2,
     options: ['key'],
-    run: async ({ port, root, conversation, options, stdin, token }) => {
+    run: async ({ port, root, conversation, options, stdin, credential }) => {
       const key = keyOf(options)
       const prompt = await stdin()
       if (!prompt.trim()) throw new Failure('usage', 'Give the prompt text on stdin.')
-      return { submission: await once(key, JSON.stringify(['send', root, conversation]), () => submit(port, conversation, prompt, token)) }
+      return { submission: await once(key, JSON.stringify(['send', root, conversation]), () => submit(port, conversation, prompt, credential)) }
     },
   },
   read: {
     positionals: 2,
     options: [],
-    run: async ({ port, conversation, token }) => readTurn(port, conversation, token),
+    run: async ({ port, conversation, credential }) => readTurn(port, conversation, credential),
   },
   wait: {
     positionals: 2,
     options: ['timeout'],
-    run: async ({ port, conversation, options, token }) => {
+    run: async ({ port, conversation, options, credential }) => {
       const seconds = options.timeout === undefined ? DEFAULT_WAIT_S : Number(options.timeout)
       if (options.timeout === '' || !Number.isFinite(seconds) || seconds < 0) throw new Failure('usage', '--timeout is a number of seconds.')
       const deadline = performance.now() + seconds * 1000
       for (;;) {
-        const turn = await readTurn(port, conversation, token)
+        const turn = await readTurn(port, conversation, credential)
         const left = deadline - performance.now()
         if (turn.state !== 'working' || left <= 0) return turn
         await sleep(Math.min(POLL_MS, left))
@@ -156,13 +157,13 @@ async function execute(argv: string[], stdin: () => Promise<string>): Promise<Re
   if (spec.positionals === 2 && !/^[1-9]\d{0,14}$/.test(id)) throw new Failure('usage', '<conversation> is a conversation id, a positive integer.')
   const instance = (await running()).find((candidate) => candidate.root === root)
   if (!instance) throw new Failure('not_running', `No running Ultimate has the root ${root}.`)
-  let token: string | undefined
+  let credential: Credential | undefined
   try {
-    token = await readUhToken(root, instance.port, log)
+    credential = await readUhToken(root, instance.port, log)
   } catch (error) {
     throw new Failure('internal', (error as Error).message)
   }
-  return spec.run({ port: instance.port, root, conversation: Number(id), options, stdin, token })
+  return spec.run({ port: instance.port, root, conversation: Number(id), options, stdin, credential })
 }
 
 /** Never throws. Each error becomes the failure shape of the contract. */

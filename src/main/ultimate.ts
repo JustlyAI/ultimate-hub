@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, openSync, realpathSync } from 'node:fs'
 import { access, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
+import { type IncomingMessage, request as httpRequest } from 'node:http'
+import { connect, type Socket } from 'node:net'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { type Command, type Instance, type InstanceStatus, type Launcher, isCommand } from '../shared/tabs.ts'
 
@@ -56,12 +58,31 @@ export function parseSandboxLock(text: string): SandboxLock {
   }
 }
 
-/** A missing lock is normal. A bad lock is logged. Both mean that the project is not running. */
+const LOCK_LIMIT = 64 * 1024
+
+/**
+ * A sandbox can write the home it runs in, so a lock is read without following a link, from a regular file, and only
+ * up to a size no lock reaches.
+ */
+async function readSmallFile(path: string, limit: number): Promise<string> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  try {
+    if (!(await file.stat()).isFile()) throw new Error('not a regular file')
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(limit + 1), 0, limit + 1, 0)
+    if (bytesRead > limit) throw new Error('too large')
+    return buffer.subarray(0, bytesRead).toString('utf8')
+  } finally {
+    await file.close()
+  }
+}
+
+/** A missing lock is normal. A bad lock is logged, with the reason only, never its text. Both mean that the project is not running. */
 async function readLock<T>(path: string, parse: (text: string) => T, log: Log): Promise<T | null> {
   try {
-    return parse(await readFile(path, 'utf8'))
+    return parse(await readSmallFile(path, LOCK_LIMIT))
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') log(`${path}: ${String(error)}`)
+    const { code, message } = error as NodeJS.ErrnoException
+    if (code !== 'ENOENT') log(`${path}: ${code ?? (error instanceof SyntaxError ? 'not JSON' : message)}`)
     return null
   }
 }
@@ -154,6 +175,8 @@ export const UH_TOKEN_FILE = 'uh.token'
 /** A sandbox's token sits beside its lock, `<name>.uh.token` for `<name>.sandbox.lock`, where no sandbox mount reaches. */
 const SANDBOX_UH_TOKEN = '.uh.token'
 
+const TOKEN_LIMIT = 80
+
 /** One descriptor, opened without following a link, is checked and read, so the file cannot change in between. */
 async function readTokenFile(path: string): Promise<string | undefined> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch((error: NodeJS.ErrnoException) => {
@@ -164,8 +187,10 @@ async function readTokenFile(path: string): Promise<string | undefined> {
   try {
     const found = await file.stat()
     if (!found.isFile() || found.uid !== process.getuid!() || (found.mode & 0o077) !== 0) throw new Error(`${path} is not an owner-only file.`)
-    const { bytesRead, buffer } = await file.read(Buffer.alloc(80), 0, 80, 0)
-    return buffer.subarray(0, bytesRead).toString('utf8').trim()
+    const { bytesRead, buffer } = await file.read(Buffer.alloc(TOKEN_LIMIT + 1), 0, TOKEN_LIMIT + 1, 0)
+    const token = buffer.subarray(0, bytesRead).toString('utf8').trim()
+    if (bytesRead > TOKEN_LIMIT || !/^[0-9a-f]{64}$/.test(token)) throw new Error(`${path} does not hold one token of 64 hex characters.`)
+    return token
   } finally {
     await file.close()
   }
@@ -194,27 +219,41 @@ export async function forwarderProven(lock: SandboxLock): Promise<boolean> {
 }
 
 /**
+ * Whether `owner` (with its start time, as our user) holds the server end of this open connection: lsof names the
+ * process at the other end of our own local port, so a listener that took the port since an earlier proof fails it.
+ */
+async function holdsSocket(owner: Proc, port: number, socket: Socket): Promise<boolean> {
+  const output = await query(LSOF, ['-nP', '-a', '-p', String(owner.pid), `-iTCP@127.0.0.1:${socket.localPort}`, '-Fn'])
+  return output.split('\n').includes(`n127.0.0.1:${port}->127.0.0.1:${socket.localPort}`) && (await isOurs(owner))
+}
+
+/**
  * The token that a guarded instance's inbound guard asks of `uh`, or none. Only `uh` reads it: Hub's status poll never
  * sends it. A file that is a link, of another user, or readable by others is refused, as the guard refuses it.
  *
  * A sandbox's token is the host-only file beside its lock, sent only once the port's listener is proven to be that
  * sandbox's forwarder; a lock with no forwarder gets no token. The sandbox's own home, which it can write, is never
- * read, even when its `ultimate.lock` names the root. Any other Ultimate's token is in the home whose lock names the root and the port, with the lock's process
- * listening there; a moved clone can leave an older home with the same root. Each call proves again, so a caller that
- * runs long asks before each request.
+ * read, even when its `ultimate.lock` names the root. Any other Ultimate's token is in the home whose lock names the
+ * root and the port, with the lock's process listening there; a moved clone can leave an older home with the same root.
+ * Each request proves its own connection again before the token goes on it: the sandbox's forwarder, or the local
+ * lock's process, must hold the other end.
  */
-export async function readUhToken(root: string, port: number, log: Log): Promise<string | undefined> {
+export async function readUhToken(root: string, port: number, log: Log): Promise<Credential | undefined> {
   const { locks, sandboxes } = await readLocks(log)
   const launched = sandboxes.filter((lock) => lock.project === root)
   if ((await Promise.all(launched.map(isOurs))).some(Boolean)) {
     const lock = launched.find((candidate) => candidate.port === port)
     if (lock && !lock.forwarder) return undefined
     if (!lock || !(await forwarderProven(lock))) throw new Error(`Hub could not prove that port ${port} is the sandbox of ${root}, so it sent no token.`)
-    return readTokenFile(lock.file.slice(0, -SANDBOX_LOCK.length) + SANDBOX_UH_TOKEN)
+    const token = await readTokenFile(lock.file.slice(0, -SANDBOX_LOCK.length) + SANDBOX_UH_TOKEN)
+    const { forwarder } = lock
+    return token === undefined ? undefined : { token, proves: async (socket) => (await isOurs(lock)) && holdsSocket(forwarder!, port, socket) }
   }
   const lock = locks.find((candidate) => candidate.project === root && candidate.port === port)
   if (!lock || !(await listenersOf(port)).includes(lock.pid)) return undefined
-  return readTokenFile(join(dirname(lock.file), UH_TOKEN_FILE))
+  const owner = await processOf(lock.pid)
+  const token = await readTokenFile(join(dirname(lock.file), UH_TOKEN_FILE))
+  return token === undefined || !owner ? undefined : { token, proves: (socket) => holdsSocket({ pid: lock.pid, start: owner.start }, port, socket) }
 }
 
 /**
@@ -239,8 +278,9 @@ async function readSandboxLock(path: string, log: Log): Promise<SandboxLock | nu
 async function sandboxRuns(lock: SandboxLock): Promise<boolean> {
   const found = await processOf(lock.pid).catch(() => null)
   if (found?.start !== lock.start || found.uid !== process.getuid!()) return false
-  // A guarded Ultimate refuses Hub's status call, so its proven forwarder shows it instead.
-  return (await statusAnswers(lock.port)) || (await forwarderProven(lock).catch(() => false))
+  const status = await statusOf(lock.port)
+  // A guarded Ultimate answers Hub's status call with 403, so its proven forwarder shows it instead.
+  return status === 'answers' || (status === 'refused' && (await forwarderProven(lock).catch(() => false)))
 }
 
 /** Local locks whose process owns the lock's port. While a project starts, its lock can hold a port that another project owns. */
@@ -337,34 +377,93 @@ export class UltimateError extends Error {
 // Ultimate admits a request without a proxy header only on a loopback address.
 const originOf = (port: number) => `http://127.0.0.1:${port}`
 
-type Call = { body?: object; origin?: boolean; timeout?: number; token?: string }
+/**
+ * The instance's access token for `uh`, and `proves`, which must accept the open socket before the token goes on it.
+ * Every request opens its own connection, so a listener that took the port after one proof never gets the token.
+ */
+export type Credential = { token: string; proves: (socket: Socket) => Promise<boolean> }
 
-/** `token` is the instance's access token for `uh`; its header goes only to that instance on loopback. */
-const tokenHeader = (token: string | undefined): Record<string, string> => (token === undefined ? {} : { 'X-Uh-Token': token })
+type Call = { body?: object; origin?: boolean; timeout?: number; credential?: Credential }
 
-async function call(port: number, path: string, { body, origin, timeout = API_TIMEOUT_MS, token }: Call = {}): Promise<string> {
-  let response: Response
+class NotSent extends Error {}
+
+/** One loopback connection, and the credential's proof of it when there is one. A refused proof sent nothing. */
+function connectTo(port: number, credential: Credential | undefined, signal: AbortSignal): Promise<Socket> {
+  return new Promise((done, fail) => {
+    const socket = connect({ host: '127.0.0.1', port, signal })
+    socket.once('error', (error) => fail(new NotSent(String(error))))
+    socket.once('connect', () => {
+      if (!credential) return done(socket)
+      credential.proves(socket).then(
+        (proven) => {
+          if (proven) return done(socket)
+          socket.destroy()
+          fail(new NotSent(`Hub could not prove that port ${port} is the instance the token is for, so it sent no token.`))
+        },
+        (error) => {
+          socket.destroy()
+          fail(new NotSent(String(error)))
+        },
+      )
+    })
+  })
+}
+
+/** Plain HTTP on a proven connection; the response is never followed elsewhere, as Ultimate is on loopback. */
+async function request(
+  port: number,
+  path: string,
+  { method, headers, body, signal, credential }: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal; credential?: Credential },
+): Promise<IncomingMessage> {
+  const socket = await connectTo(port, credential, signal)
+  return new Promise((done, fail) => {
+    const sent = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        method,
+        signal,
+        agent: false,
+        createConnection: () => socket,
+        headers: { ...headers, Connection: 'close', ...(credential ? { 'X-Uh-Token': credential.token } : {}), ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+      },
+      done,
+    )
+    sent.once('error', fail)
+    sent.once('close', () => socket.destroy())
+    sent.end(body)
+  })
+}
+
+async function textOf(response: IncomingMessage): Promise<string> {
+  let text = ''
+  for await (const chunk of response.setEncoding('utf8')) text += chunk
+  return text
+}
+
+async function call(port: number, path: string, { body, origin, timeout = API_TIMEOUT_MS, credential }: Call = {}): Promise<string> {
+  let response: IncomingMessage
   let text: string
   try {
-    response = await fetch(originOf(port) + path, {
+    response = await request(port, path, {
       method: body ? 'POST' : 'GET',
       // Ultimate refuses an action with no Origin, and its status README tells dashboards to send their instance's own.
-      headers: { ...(origin ? { Origin: originOf(port) } : {}), ...tokenHeader(token) },
+      headers: origin ? { Origin: originOf(port) } : {},
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(timeout),
-      // Ultimate is on loopback. A redirect would send the body to another host.
-      redirect: 'error',
+      credential,
     })
-    text = await response.text()
+    text = await textOf(response)
   } catch (error) {
-    const cause = (error as { cause?: { syscall?: string } }).cause
-    // A failed connect sent nothing. Any later failure can come after Ultimate got the request.
-    throw new UltimateError('unreachable', `${path}: ${String(cause ?? error)}`, cause?.syscall !== 'connect')
+    // A failed connect or a refused proof sent nothing. Any later failure can come after Ultimate got the request.
+    throw new UltimateError('unreachable', `${path}: ${String(error)}`, !(error instanceof NotSent))
   }
-  if (response.ok) return text
-  if (response.status === 404 && text.includes('Unknown conversation')) throw new UltimateError('not_found', 'Unknown conversation', false)
+  const status = response.statusCode ?? 0
+  if (status >= 200 && status < 300) return text
+  if (status === 404 && text.includes('Unknown conversation')) throw new UltimateError('not_found', 'Unknown conversation', false)
   // Ultimate answers 4xx before it acts. A 5xx can come after a part of the work.
-  throw new UltimateError('protocol', `${path} answered ${response.status}`, response.status >= 500, response.status)
+  throw new UltimateError('protocol', `${path} answered ${status}`, status >= 500, status)
 }
 
 /** A 2xx answer that does not parse is a new format. The request was done. */
@@ -376,9 +475,9 @@ function parsed<T>(what: string, parse: () => T): T {
   }
 }
 
-export async function readStatus(port: number, since?: number, token?: string): Promise<InstanceStatus> {
+export async function readStatus(port: number, since?: number, credential?: Credential): Promise<InstanceStatus> {
   const path = '/api/extensions/status/actions/status'
-  const text = await call(port, path, { body: { args: since === undefined ? {} : { since } }, origin: true, token })
+  const text = await call(port, path, { body: { args: since === undefined ? {} : { since } }, origin: true, credential })
   return parsed('status', () => parseStatus(text))
 }
 
@@ -463,20 +562,21 @@ const BOARD_SUBSCRIPTION = 1
  * uses. This opens the stream, reads the first of each, and closes it. Open questions cost one subscription, to the
  * `board` document.
  */
-export async function readLive(port: number, withQuestions: boolean, token?: string): Promise<Live> {
+export async function readLive(port: number, withQuestions: boolean, credential?: Credential): Promise<Live> {
   const path = '/api/events'
   const stop = new AbortController()
   const found: { conversations?: unknown; tasks?: unknown; board?: unknown } = {}
   const complete = () => 'conversations' in found && 'tasks' in found && (!withQuestions || 'board' in found)
   try {
-    const response = await fetch(originOf(port) + path, {
-      headers: tokenHeader(token),
+    const response = await request(port, path, {
+      method: 'GET',
+      headers: {},
       signal: AbortSignal.any([stop.signal, AbortSignal.timeout(API_TIMEOUT_MS)]),
-      redirect: 'error',
+      credential,
     })
-    if (!response.ok || !response.body) throw new UltimateError('protocol', `${path} answered ${response.status}`, false)
+    if (response.statusCode !== 200) throw new UltimateError('protocol', `${path} answered ${response.statusCode}`, false)
     let buffer = ''
-    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    for await (const chunk of response.setEncoding('utf8')) {
       buffer += chunk
       for (let end = buffer.indexOf('\n\n'); end !== -1; end = buffer.indexOf('\n\n')) {
         const event = parsed('event', () => parseEvent(buffer.slice(0, end)))
@@ -488,14 +588,14 @@ export async function readLive(port: number, withQuestions: boolean, token?: str
           if (typeof id !== 'string') throw new UltimateError('protocol', 'stream has no id', false)
           const spec = { sub: BOARD_SUBSCRIPTION, docs: ['board'], view: false }
           try {
-            const text = await call(port, `${path}/${id}`, { body: { subscribe: [spec], unsubscribe: [] }, token })
+            const text = await call(port, `${path}/${id}`, { body: { subscribe: [spec], unsubscribe: [] }, credential })
             const answer = parsed('subscriptions', () => JSON.parse(text))
             if (answer.refused?.[BOARD_SUBSCRIPTION] !== undefined)
               throw new UltimateError('protocol', `board subscription refused: ${answer.refused[BOARD_SUBSCRIPTION]}`, false)
           } catch (error) {
             // Before Ultimate's batched subscriptions, each subscription had its own endpoint.
             if (!(error instanceof UltimateError) || error.status !== 404) throw error
-            await call(port, `${path}/${id}/${BOARD_SUBSCRIPTION}`, { body: { docs: ['board'], view: false }, token })
+            await call(port, `${path}/${id}/${BOARD_SUBSCRIPTION}`, { body: { docs: ['board'], view: false }, credential })
           }
         }
         if (complete()) break
@@ -517,10 +617,10 @@ export async function readLive(port: number, withQuestions: boolean, token?: str
 }
 
 /** Newest first, down to the newest message that has text. Throws `not_found` for an unknown conversation. */
-export async function readAssistantMessages(port: number, conversation: number, token?: string): Promise<AssistantMessage[]> {
+export async function readAssistantMessages(port: number, conversation: number, credential?: Credential): Promise<AssistantMessage[]> {
   const messages: AssistantMessage[] = []
   for (let before: number | undefined = Number.MAX_SAFE_INTEGER; before !== undefined; ) {
-    const text = await call(port, `/api/conversations/${conversation}/history?before=${before}`, { token })
+    const text = await call(port, `/api/conversations/${conversation}/history?before=${before}`, { credential })
     const page = parsed('history', () => parseHistory(text))
     const answer = page.messages.findIndex((message) => message.text !== null)
     if (answer !== -1) return [...messages, ...page.messages.slice(0, answer + 1)]
@@ -530,14 +630,14 @@ export async function readAssistantMessages(port: number, conversation: number, 
   return messages
 }
 
-export async function createConversation(port: number, title: string | undefined, token?: string): Promise<number> {
-  const text = await call(port, '/api/conversations', { body: { title }, timeout: WRITE_TIMEOUT_MS, token })
+export async function createConversation(port: number, title: string | undefined, credential?: Credential): Promise<number> {
+  const text = await call(port, '/api/conversations', { body: { title }, timeout: WRITE_TIMEOUT_MS, credential })
   return parsed('new conversation', () => idOf(JSON.parse(text).id, 'new conversation'))
 }
 
 /** Ultimate has no idempotency key for a submit. The caller must make sure that it sends each prompt once. */
-export async function submit(port: number, conversation: number, prompt: string, token?: string): Promise<number> {
-  const text = await call(port, `/api/conversations/${conversation}/submit`, { body: { text: prompt }, timeout: WRITE_TIMEOUT_MS, token })
+export async function submit(port: number, conversation: number, prompt: string, credential?: Credential): Promise<number> {
+  const text = await call(port, `/api/conversations/${conversation}/submit`, { body: { text: prompt }, timeout: WRITE_TIMEOUT_MS, credential })
   return parsed('submission', () => idOf(JSON.parse(text).submissionId, 'submission'))
 }
 
@@ -561,6 +661,13 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
 }
 
 export const statusAnswers = (port: number): Promise<boolean> => readStatus(port, undefined).then(() => true, () => false)
+
+/** `refused` is a 403: an Ultimate that answers only its own page and `uh`. Anything else that fails is `silent`. */
+const statusOf = (port: number): Promise<'answers' | 'refused' | 'silent'> =>
+  readStatus(port, undefined).then(
+    () => 'answers' as const,
+    (error) => (error instanceof UltimateError && error.status === 403 ? 'refused' : 'silent'),
+  )
 
 const PS = '/bin/ps'
 const LSOF = '/usr/sbin/lsof'
