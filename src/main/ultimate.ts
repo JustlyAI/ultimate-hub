@@ -1,7 +1,7 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, openSync, realpathSync } from 'node:fs'
-import { access, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { access, lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { type IncomingMessage, request as httpRequest } from 'node:http'
 import { connect, type Socket } from 'node:net'
@@ -196,6 +196,16 @@ async function readTokenFile(path: string): Promise<string | undefined> {
   }
 }
 
+/** Whether anything, even a link, is at `path`; it reads nothing there. */
+const exists = (path: string) =>
+  lstat(path).then(
+    () => true,
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return false
+      throw error
+    },
+  )
+
 /** The pids that listen on `port`. A failed lsof proves nothing, so it throws. */
 async function listenersOf(port: number): Promise<number[]> {
   const output = await query(LSOF, ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'])
@@ -231,8 +241,8 @@ async function holdsSocket(owner: Proc, port: number, socket: Socket): Promise<b
  * The token that a guarded instance's inbound guard asks of `uh` and Hub's status poll, or none; discovery never sends
  * it. A file that is a link, of another user, or readable by others is refused, as the guard refuses it.
  *
- * A sandbox's token is the host-only file beside its lock, sent only once the port's listener is proven to be that
- * sandbox's forwarder; a lock with no forwarder gets no token. The sandbox's own home, which it can write, is never
+ * A sandbox's token is the host-only file beside its lock, read and sent only once the port's listener is proven to be
+ * that sandbox's forwarder; a lock with no forwarder, or no such file, gets no token and needs no proof. The sandbox's own home, which it can write, is never
  * read, even when its `ultimate.lock` names the root. Any other Ultimate's token is in the home whose lock names the
  * root and the port, with the lock's process listening there; a moved clone can leave an older home with the same root.
  * Each request proves its own connection again before the token goes on it: the sandbox's forwarder, or the local
@@ -243,9 +253,10 @@ export async function readUhToken(root: string, port: number, log: Log): Promise
   const launched = sandboxes.filter((lock) => lock.project === root)
   if ((await Promise.all(launched.map(isOurs))).some(Boolean)) {
     const lock = launched.find((candidate) => candidate.port === port)
-    if (lock && !lock.forwarder) return undefined
+    const tokenPath = lock && lock.file.slice(0, -SANDBOX_LOCK.length) + SANDBOX_UH_TOKEN
+    if (lock && (!lock.forwarder || !(await exists(tokenPath!)))) return undefined
     if (!lock || !(await forwarderProven(lock))) throw new Error(`Hub could not prove that port ${port} is the sandbox of ${root}, so it sent no token.`)
-    const token = await readTokenFile(lock.file.slice(0, -SANDBOX_LOCK.length) + SANDBOX_UH_TOKEN)
+    const token = await readTokenFile(tokenPath!)
     const { forwarder } = lock
     return token === undefined ? undefined : { token, proves: async (socket) => (await isOurs(lock)) && holdsSocket(forwarder!, port, socket) }
   }
@@ -661,7 +672,11 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
   }
 }
 
-export const statusAnswers = (port: number): Promise<boolean> => readStatus(port, undefined).then(() => true, () => false)
+/** Whether the instance answers its status with the credential that `uh` and the poll would send, so a guarded one answers too. */
+export const statusAnswers = (root: string, port: number, log: Log): Promise<boolean> =>
+  readUhToken(root, port, log)
+    .then((credential) => readStatus(port, undefined, credential))
+    .then(() => true, () => false)
 
 /** `refused` is a 403: an Ultimate that answers only its own page and `uh`. Anything else that fails is `silent`. */
 const statusOf = (port: number): Promise<'answers' | 'refused' | 'silent'> =>

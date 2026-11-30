@@ -114,7 +114,7 @@ An Ultimate whose extension refuses API requests that do not come from its own p
 
 ## Known limits
 
-- Only Ultimates under `~/.ultimate/projects/` with a proven lock are visible (same rules as the Hub app). A local Ultimate is proven when the process in its lock listens on the lock's port. An Ultimate in a sandbox is proven by the lock in `docs/sandbox.md`: its launcher runs with the start time and user in the lock, and Ultimate's status action answers on the port. `list` rows have the same fields for both.
+- Only Ultimates under `~/.ultimate/projects/` with a proven lock are visible (same rules as the Hub app). A local Ultimate is proven when the process in its lock listens on the lock's port. An Ultimate in a sandbox is proven by the lock in `docs/sandbox.md`: its launcher runs with the start time and user in the lock, and Ultimate's status action answers on the port, or answers 403 and the port's listener is proven to be the sandbox's forwarder. `list` rows have the same fields for both.
 - If `lsof` fails, `list` returns `internal`, and sandboxes go with the rest of the list.
 - Discovery uses macOS `lsof` and `ps`. On other systems, `list` and any command that needs a running instance may return `internal` until port detection works there.
 - `uh` does not start, pause, or stop Ultimate. Start the instance yourself.

@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { turnOf } from '../src/cli/uh.ts'
+import { createLifecycle } from '../src/main/lifecycle.ts'
 import { createStatusPoller } from '../src/main/ultimate.ts'
+import type { TabsState } from '../src/shared/tabs.ts'
 import { projectHome, sleep, startOf, until, writeLock, writeSandboxLock } from './support/fixtures.ts'
 
 const UH = join(import.meta.dirname, '../bin/uh.ts')
@@ -172,7 +174,7 @@ writeSandboxLock(home, 'no-folder', { ...sandbox, port: nulledPort, project: joi
 // Guarded sandboxes. This process listens on each port, so it is the forwarder that a launcher would record.
 const SANDBOX_TOKEN = 'cd'.repeat(32)
 const forwarder = { pid: process.pid, start: startOf(process.pid) }
-const [warded, squatted, reused, stale] = await Promise.all([listen(), listen(), listen(), listen()])
+const [warded, squatted, reused, stale, open] = await Promise.all([listen(), listen(), listen(), listen(), listen()])
 const portOf = (server: typeof warded) => (server.address() as AddressInfo).port
 guardedTokens.set(portOf(warded), SANDBOX_TOKEN)
 // Every connection to the warded sandbox, and whether a request with the token came on it.
@@ -198,11 +200,14 @@ const REUSED_ROOT = guardedSandbox('reused-forwarder', reused, { forwarder: { ..
 // The launcher that wrote the lock is gone, and a local Ultimate of the same root now runs on the port.
 const STALE_ROOT = guardedSandbox('stale', stale, { pid: gone.pid!, start: goneStart })
 writeLock(home, STALE_ROOT, { pid: process.pid, port: portOf(stale) })
+// An unguarded sandbox with no token file, whose recorded forwarder has another start time: it needs no proof.
+const OPEN_ROOT = folder('open')
+writeSandboxLock(home, 'open', { ...sandbox, port: portOf(open), project: OPEN_ROOT, forwarder: { ...forwarder, start: 'Thu Jan  1 00:00:00 1970' } })
 after(() => {
   server.closeAllConnections()
   server.close()
   dead.close()
-  for (const sandboxServer of [boxed, nulled, guardedServer, warded, squatted, reused, stale]) {
+  for (const sandboxServer of [boxed, nulled, guardedServer, warded, squatted, reused, stale, open]) {
     sandboxServer.closeAllConnections()
     sandboxServer.close()
   }
@@ -444,6 +449,50 @@ test('a sandbox whose port is not proven to be its forwarder gets no token', asy
   // A stale lock proves no sandbox: the local Ultimate on the port gets its own home's token, here none.
   assert.deepEqual(await uh(['status', STALE_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
   assert.equal(state.leaked.length, 0, "a token reached another port")
+})
+
+test('a sandbox with no token file answers uh without a proof, and gets no token', async () => {
+  assert.deepEqual(await uh(['status', OPEN_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+  assert.equal(state.leaked.length, 0, 'a token reached another port')
+})
+
+test("the app's status poll gets the counts of a sandbox with no token file without a proof", async () => {
+  process.env.HOME = home
+  const answered = new Promise<{ busy: number }>((done, fail) =>
+    createStatusPoller(fail, (command) => done(command.status))([{ root: OPEN_ROOT, port: portOf(open) }], () => undefined),
+  )
+  assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
+  assert.equal(state.leaked.length, 0, 'a token reached another port')
+})
+
+test("Play of a guarded sandbox's restart command completes once its proven, authenticated status answers", async () => {
+  process.env.HOME = home
+  const dispatched: string[] = []
+  const saved = { root: WARDED_ROOT, name: null, groupId: null, favorite: false, lifecycle: { kind: 'paused' as const, launcher: { command: ['/usr/bin/true'] } } }
+  let scans = 0
+  // The first scan, before the start, finds nothing; then the sandbox shows. After a few scans it goes, so a Play that never confirms fails instead of hanging.
+  const nextScan = async () => ({ fresh: true, instances: scans++ > 0 && scans < 6 ? [{ root: WARDED_ROOT, port: portOf(warded) }] : [] })
+  const logs = mkdtempSync(join(tmpdir(), 'uh-test-logs-'))
+  const operations: Record<string, { id: string }> = {}
+  const lifecycle = createLifecycle({
+    state: () => ({ saved: { tabs: [saved] }, operations, instances: [] }) as unknown as TabsState,
+    dispatch: (command) => {
+      if (command.type === 'lifecycle') operations[command.root] = { id: command.id }
+      dispatched.push(command.type)
+      return true
+    },
+    nextScan,
+    ask: async () => false,
+    log: () => {},
+    logFolder: logs,
+  })
+  state.sandboxTokens = []
+  lifecycle.act(WARDED_ROOT, 'play')
+  await until('Play to finish', () => dispatched.some((type) => type === 'lifecycle-started' || type === 'lifecycle-failed'))
+  rmSync(logs, { recursive: true, force: true })
+  assert.ok(dispatched.includes('lifecycle-started'), dispatched.join(', '))
+  assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
+  assert.equal(state.leaked.length, 0, 'a token reached another port')
 })
 
 test('a sandbox token file that is a link is refused, and the token is never sent', async () => {
