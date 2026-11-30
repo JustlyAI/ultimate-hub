@@ -465,13 +465,14 @@ test("the app's status poll gets the counts of a sandbox with no token file with
   assert.equal(state.leaked.length, 0, 'a token reached another port')
 })
 
-test("Play of a guarded sandbox's restart command completes once its proven, authenticated status answers", async () => {
+/** Plays `root` with a restart command that does nothing, and gives the lifecycle commands it dispatched. */
+async function play(root: string, port: number): Promise<string[]> {
   process.env.HOME = home
   const dispatched: string[] = []
-  const saved = { root: WARDED_ROOT, name: null, groupId: null, favorite: false, lifecycle: { kind: 'paused' as const, launcher: { command: ['/usr/bin/true'] } } }
+  const saved = { root, name: null, groupId: null, favorite: false, lifecycle: { kind: 'paused' as const, launcher: { command: ['/usr/bin/true'] } } }
   let scans = 0
-  // The first scan, before the start, finds nothing; then the sandbox shows. After a few scans it goes, so a Play that never confirms fails instead of hanging.
-  const nextScan = async () => ({ fresh: true, instances: scans++ > 0 && scans < 6 ? [{ root: WARDED_ROOT, port: portOf(warded) }] : [] })
+  // The first scan, before the start, finds nothing; then the instance shows. After a few scans it goes, so a Play that never confirms fails instead of hanging.
+  const nextScan = async () => ({ fresh: true, instances: scans++ > 0 && scans < 6 ? [{ root, port }] : [] })
   const logs = mkdtempSync(join(tmpdir(), 'uh-test-logs-'))
   const operations: Record<string, { id: string }> = {}
   const lifecycle = createLifecycle({
@@ -486,13 +487,31 @@ test("Play of a guarded sandbox's restart command completes once its proven, aut
     log: () => {},
     logFolder: logs,
   })
-  state.sandboxTokens = []
-  lifecycle.act(WARDED_ROOT, 'play')
+  lifecycle.act(root, 'play')
   await until('Play to finish', () => dispatched.some((type) => type === 'lifecycle-started' || type === 'lifecycle-failed'))
   rmSync(logs, { recursive: true, force: true })
+  return dispatched
+}
+
+test("Play of a guarded sandbox's restart command completes once its proven, authenticated status answers", async () => {
+  const dispatched = await play(WARDED_ROOT, portOf(warded))
   assert.ok(dispatched.includes('lifecycle-started'), dispatched.join(', '))
   assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
   assert.equal(state.leaked.length, 0, 'a token reached another port')
+})
+
+test('Play of an unguarded Ultimate completes even beside a token file that is not valid', async () => {
+  const root = folder('plain')
+  writeLock(home, root, { pid: process.pid, port })
+  const file = join(projectHome(home, root), 'uh.token')
+  writeFileSync(file, 'not a token', { mode: 0o600 })
+  try {
+    const dispatched = await play(root, port)
+    assert.ok(dispatched.includes('lifecycle-started'), dispatched.join(', '))
+    assert.equal(state.leaked.length, 0, 'a token reached another port')
+  } finally {
+    rmSync(file)
+  }
 })
 
 test('a sandbox token file that is a link is refused, and the token is never sent', async () => {

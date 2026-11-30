@@ -672,11 +672,17 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
   }
 }
 
-/** Whether the instance answers its status with the credential that `uh` and the poll would send, so a guarded one answers too. */
-export const statusAnswers = (root: string, port: number, log: Log): Promise<boolean> =>
-  readUhToken(root, port, log)
+/**
+ * Whether the instance answers its status. Only one that refuses it with 403 is asked again with the credential that
+ * `uh` and the poll would send, so a guarded one answers too and an unguarded one never needs its token file.
+ */
+export async function statusAnswers(root: string, port: number, log: Log): Promise<boolean> {
+  const status = await statusOf(port)
+  if (status !== 'refused') return status === 'answers'
+  return readUhToken(root, port, log)
     .then((credential) => readStatus(port, undefined, credential))
     .then(() => true, () => false)
+}
 
 /** `refused` is a 403: an Ultimate that answers only its own page and `uh`. Anything else that fails is `silent`. */
 const statusOf = (port: number): Promise<'answers' | 'refused' | 'silent'> =>
