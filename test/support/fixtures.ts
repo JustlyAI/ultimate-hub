@@ -214,7 +214,7 @@ export async function startScriptedModel(pieceDelayMs = 150) {
     let body = ''
     request.on('data', (data) => (body += data))
     request.on('end', async () => {
-      const { messages, tools } = JSON.parse(body) as { messages: { role: string; content: unknown }[]; tools?: unknown[] }
+      const { messages, tools } = JSON.parse(body) as { messages: { role: string; content: unknown }[]; tools?: { function?: { name?: string } }[] }
       const content = messages.at(-1)!.content
       const parts = Array.isArray(content) ? (content as { type: string; text?: string }[]) : []
       const lastText = typeof content === 'string' ? content : parts.map((part) => part.text ?? '').join('')
@@ -237,9 +237,11 @@ export async function startScriptedModel(pieceDelayMs = 150) {
         await sleep(Number(timed[1]))
       }
       if (word.includes('ask-owner')) {
-        const args = { to: 'user', text: 'Ship it?', questions: [{ text: 'Ship it?', kind: 'confirm' }] }
+        // Newer Ultimates ask with a dedicated tool; older ones carry questions in message.
+        const name = tools?.some((tool) => tool.function?.name === 'ask') ? 'ask' : 'message'
+        const args = { ...(name === 'message' ? { to: 'user' } : {}), text: 'Ship it?', questions: [{ text: 'Ship it?', kind: 'confirm' }] }
         response.write(
-          chunk({ tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: 'function', function: { name: 'message', arguments: JSON.stringify(args) } }] }),
+          chunk({ tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }),
         )
         response.write(chunk({}, 'tool_calls'))
         return response.end('data: [DONE]\n\n')
