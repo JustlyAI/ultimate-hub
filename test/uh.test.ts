@@ -235,17 +235,39 @@ const codeOf = async (args: string[], stdin?: string) => (await uh(args, stdin))
 
 test('list gives each running Ultimate with its root, name, and port', async () => {
   const output = await uh(['list'])
-  assert.deepEqual(output.ultimates.find(({ root }: { root: string }) => root === ROOT), { root: ROOT, name: 'alpha', port })
+  assert.deepEqual(output.ultimates.find(({ root }: { root: string }) => root === ROOT), { root: ROOT, name: 'alpha', group: null, port })
   assert.equal(output.ok, true)
 })
 
 test('list gives a sandbox whose launcher runs with its start time and where an Ultimate answers, with or without restart', async () => {
   const { ultimates } = await uh(['list'])
   const rowOf = (root: string) => ultimates.find((row: { root: string }) => row.root === root)
-  assert.deepEqual(rowOf(BOXED_ROOT), { root: BOXED_ROOT, name: 'boxed', port: boxedPort }, 'the lock of a crashed launcher does not hide the live one')
-  assert.deepEqual(rowOf(NULLED_ROOT), { root: NULLED_ROOT, name: 'nulled', port: nulledPort }, 'a null restart still shows')
+  assert.deepEqual(rowOf(BOXED_ROOT), { root: BOXED_ROOT, name: 'boxed', group: null, port: boxedPort }, 'the lock of a crashed launcher does not hide the live one')
+  assert.deepEqual(rowOf(NULLED_ROOT), { root: NULLED_ROOT, name: 'nulled', group: null, port: nulledPort }, 'a null restart still shows')
   for (const name of ['reused-pid', 'local-port', 'silent', 'missing']) assert.equal(rowOf(join(home, 'projects', name)), undefined, name)
   assert.deepEqual(await uh(['status', BOXED_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+})
+
+test('list gives the name and group that the label file beside a home or a sandbox lock suggests', async () => {
+  const labels = (file: string, text: string) => writeFileSync(file, text)
+  const guardedLabels = `${projectHome(home, GUARDED_ROOT)}.hub.json`
+  const boxedLabels = join(home, '.ultimate', 'projects', 'boxed.hub.json')
+  const nulledLabels = join(home, '.ultimate', 'projects', 'nulled.hub.json')
+  labels(guardedLabels, JSON.stringify({ name: ' 100001-0001 · Maite ', group: 'Maite' }))
+  labels(boxedLabels, JSON.stringify({ name: 'Room' }))
+  labels(nulledLabels, JSON.stringify({ name: 'bad\nname', group: 'Maite' }))
+  // A guest writes its own home: a label file inside it is never read.
+  labels(join(projectHome(home, ROOT), 'hub.json'), JSON.stringify({ name: 'planted' }))
+  try {
+    const { ultimates } = await uh(['list'])
+    const rowOf = (root: string) => ultimates.find((row: { root: string }) => row.root === root)
+    assert.deepEqual(rowOf(GUARDED_ROOT), { root: GUARDED_ROOT, name: '100001-0001 · Maite', group: 'Maite', port: guardedPort })
+    assert.deepEqual(rowOf(BOXED_ROOT), { root: BOXED_ROOT, name: 'Room', group: null, port: boxedPort })
+    assert.deepEqual(rowOf(NULLED_ROOT), { root: NULLED_ROOT, name: 'nulled', group: null, port: nulledPort }, 'a bad label file suggests nothing')
+    assert.equal(rowOf(ROOT).name, 'alpha')
+  } finally {
+    for (const file of [guardedLabels, boxedLabels, nulledLabels, join(projectHome(home, ROOT), 'hub.json')]) rmSync(file)
+  }
 })
 
 test('one port gives one row: a local Ultimate wins it, then the newest sandbox launch', async () => {
@@ -409,7 +431,7 @@ test('a guarded sandbox shows, and gets its host-only token once its port is pro
   const { ultimates } = await uh(['list'])
   assert.deepEqual(
     ultimates.find((row: { root: string }) => row.root === WARDED_ROOT),
-    { root: WARDED_ROOT, name: 'warded', port: portOf(warded) },
+    { root: WARDED_ROOT, name: 'warded', group: null, port: portOf(warded) },
   )
   assert.deepEqual(await uh(['status', WARDED_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
   assert.deepEqual(await uh(['read', WARDED_ROOT, '5']), { ok: true, state: 'idle', answer: 'Done.' })
