@@ -12,7 +12,7 @@ Write `<home>.hub.json` beside the project's home, not in it:
 The file is outside the home because a sandbox can write its own home. Keep it out of every sandbox mount, as you do for the token, so that a guest cannot name its own tab. Write a temporary file in the same folder, then rename it.
 
 ```json
-{ "name": "100001-0001 · Maite", "group": "Maite" }
+{ "name": "website-staging", "group": "Websites" }
 ```
 
 | Field | Value |
