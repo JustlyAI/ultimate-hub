@@ -8,7 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
 import { turnOf } from '../src/cli/uh.ts'
-import { projectHome, startOf, writeLock, writeSandboxLock } from './support/fixtures.ts'
+import { createLifecycle } from '../src/main/lifecycle.ts'
+import { createStatusPoller } from '../src/main/ultimate.ts'
+import type { TabsState } from '../src/shared/tabs.ts'
+import { projectHome, sleep, startOf, until, writeLock, writeSandboxLock } from './support/fixtures.ts'
 
 const UH = join(import.meta.dirname, '../bin/uh.ts')
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'uh-test-home-')))
@@ -34,6 +37,8 @@ type State = {
   legacyEvents: boolean
   /** The token header of each request to the guarded instance. */
   tokens: (string | undefined)[]
+  /** The same for the guarded sandbox, which Hub's scan also probes, with no token. */
+  sandboxTokens: (string | undefined)[]
   leaked: string[]
 }
 const fresh = (): State => ({
@@ -47,6 +52,7 @@ const fresh = (): State => ({
   dropNextWrite: false,
   legacyEvents: false,
   tokens: [],
+  sandboxTokens: [],
   leaked: [],
 })
 let state = fresh()
@@ -64,11 +70,12 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   const data = body ? JSON.parse(body) : {}
   const url = new URL(request.url!, 'http://fake')
   const token = request.headers['x-uh-token'] as string | undefined
-  // Only the guarded instance's fake asks for a token. Any token that reaches another port is a leak.
-  const guarded = request.socket.localPort === guardedPort
-  if (guarded) state.tokens.push(token)
+  // Only the guarded instances' fakes ask for a token. Any token that reaches another port is a leak.
+  const expected = guardedTokens.get(request.socket.localPort!)
+  if (request.socket.localPort === guardedPort) state.tokens.push(token)
+  else if (expected) state.sandboxTokens.push(token)
   else if (token !== undefined) state.leaked.push(token)
-  if (guarded && token !== GUARDED_TOKEN) return json(response, 403, { error: 'Forbidden' })
+  if (expected && token !== expected) return json(response, 403, { error: 'Forbidden' })
   const conversation = /^\/api\/conversations\/(\d+)\/(history|submit)$/.exec(url.pathname)
   const subscription = (state.legacyEvents ? /^\/api\/events\/(\w+)\/(\d+)$/ : /^\/api\/events\/(\w+)$/).exec(url.pathname)
   if (url.pathname === '/api/events') {
@@ -119,6 +126,7 @@ const guardedServer = createServer(handle)
 guardedServer.listen(0, '127.0.0.1')
 await once(guardedServer, 'listening')
 const guardedPort = (guardedServer.address() as AddressInfo).port
+const guardedTokens = new Map([[guardedPort, GUARDED_TOKEN]])
 writeLock(home, GUARDED_ROOT, { pid: process.pid, port: guardedPort })
 const tokenFile = join(projectHome(home, GUARDED_ROOT), 'uh.token')
 writeFileSync(tokenFile, `${GUARDED_TOKEN}\n`, { mode: 0o600 })
@@ -162,11 +170,44 @@ writeSandboxLock(home, 'reused-pid', { ...sandbox, start: 'Thu Jan  1 00:00:00 1
 writeSandboxLock(home, 'local-port', { ...sandbox, port, project: folder('local-port') })
 writeSandboxLock(home, 'silent', { ...sandbox, port: (dead.address() as AddressInfo).port, project: folder('silent') })
 writeSandboxLock(home, 'no-folder', { ...sandbox, port: nulledPort, project: join(home, 'projects', 'missing') })
+
+// Guarded sandboxes. This process listens on each port, so it is the forwarder that a launcher would record.
+const SANDBOX_TOKEN = 'cd'.repeat(32)
+const forwarder = { pid: process.pid, start: startOf(process.pid) }
+const [warded, squatted, reused, stale, open] = await Promise.all([listen(), listen(), listen(), listen(), listen()])
+const portOf = (server: typeof warded) => (server.address() as AddressInfo).port
+guardedTokens.set(portOf(warded), SANDBOX_TOKEN)
+// Every connection to the warded sandbox, and whether a request with the token came on it.
+const wardedConnections = new Map<number, boolean>()
+warded.on('connection', (socket) => wardedConnections.set(socket.remotePort!, false))
+warded.on('request', (request: IncomingMessage) => {
+  if (request.headers['x-uh-token'] !== undefined) wardedConnections.set(request.socket.remotePort!, true)
+})
+const sandboxToken = (name: string) => join(home, '.ultimate', 'projects', `${name}.uh.token`)
+const guardedSandbox = (name: string, server: typeof warded, lock: object) => {
+  writeSandboxLock(home, name, { ...sandbox, port: portOf(server), project: folder(name), forwarder, ...lock })
+  writeFileSync(sandboxToken(name), SANDBOX_TOKEN, { mode: 0o600 })
+  return join(home, 'projects', name)
+}
+const WARDED_ROOT = guardedSandbox('warded', warded, {})
+// Its guest home is writable from inside, and its ultimate.lock names the root with a guest pid: what it plants there is never read.
+writeLock(home, WARDED_ROOT, { pid: process.pid, port: portOf(warded) })
+writeFileSync(join(projectHome(home, WARDED_ROOT), 'uh.token'), 'ef'.repeat(32), { mode: 0o600 })
+// The port's listener is not the forwarder in the lock: another process holds the port.
+const SQUATTED_ROOT = guardedSandbox('squatted', squatted, { forwarder: { pid: elder.pid!, start: startOf(elder.pid!) } })
+// The forwarder's pid now belongs to a later process, with another start time.
+const REUSED_ROOT = guardedSandbox('reused-forwarder', reused, { forwarder: { ...forwarder, start: 'Thu Jan  1 00:00:00 1970' } })
+// The launcher that wrote the lock is gone, and a local Ultimate of the same root now runs on the port.
+const STALE_ROOT = guardedSandbox('stale', stale, { pid: gone.pid!, start: goneStart })
+writeLock(home, STALE_ROOT, { pid: process.pid, port: portOf(stale) })
+// An unguarded sandbox with no token file, whose recorded forwarder has another start time: it needs no proof.
+const OPEN_ROOT = folder('open')
+writeSandboxLock(home, 'open', { ...sandbox, port: portOf(open), project: OPEN_ROOT, forwarder: { ...forwarder, start: 'Thu Jan  1 00:00:00 1970' } })
 after(() => {
   server.closeAllConnections()
   server.close()
   dead.close()
-  for (const sandboxServer of [boxed, nulled, guardedServer]) {
+  for (const sandboxServer of [boxed, nulled, guardedServer, warded, squatted, reused, stale, open]) {
     sandboxServer.closeAllConnections()
     sandboxServer.close()
   }
@@ -335,7 +376,7 @@ test("each request to a guarded instance carries that instance's token", async (
   assert.ok(state.tokens.every((token) => token === GUARDED_TOKEN))
   await uh(['read', ROOT, '5'])
   await uh(['status', BOXED_ROOT])
-  assert.deepEqual(state.leaked, [])
+  assert.equal(state.leaked.length, 0, "a token reached another port")
 })
 
 test('a token file that is a link is refused, and the token is never sent', async () => {
@@ -345,7 +386,7 @@ test('a token file that is a link is refused, and the token is never sent', asyn
   symlinkSync(real, tokenFile)
   try {
     assert.equal(await codeOf(['status', GUARDED_ROOT]), 'internal')
-    assert.deepEqual(state.tokens, [])
+    assert.equal(state.tokens.filter(Boolean).length, 0, "a token was sent")
   } finally {
     rmSync(tokenFile)
     renameSync(`${tokenFile}.kept`, tokenFile)
@@ -357,10 +398,184 @@ test('a token file that others can read is refused, and the token is never sent'
   try {
     const output = await uh(['status', GUARDED_ROOT])
     assert.equal(output.error.code, 'internal')
-    assert.doesNotMatch(output.error.message, new RegExp(GUARDED_TOKEN))
-    assert.deepEqual(state.tokens, [])
+    assert.equal(output.error.message.includes(GUARDED_TOKEN), false)
+    assert.equal(state.tokens.filter(Boolean).length, 0, "a token was sent")
   } finally {
     chmodSync(tokenFile, 0o600)
+  }
+})
+
+test('a guarded sandbox shows, and gets its host-only token once its port is proven to be its forwarder', async () => {
+  const { ultimates } = await uh(['list'])
+  assert.deepEqual(
+    ultimates.find((row: { root: string }) => row.root === WARDED_ROOT),
+    { root: WARDED_ROOT, name: 'warded', port: portOf(warded) },
+  )
+  assert.deepEqual(await uh(['status', WARDED_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+  assert.deepEqual(await uh(['read', WARDED_ROOT, '5']), { ok: true, state: 'idle', answer: 'Done.' })
+  const sent = state.sandboxTokens.filter((token) => token !== undefined)
+  assert.ok(sent.length >= 4 && sent.every((token) => token === SANDBOX_TOKEN))
+  assert.equal(state.leaked.length, 0, "a token reached another port")
+})
+
+test("the app's status poll gets a guarded sandbox's counts with its proven token", async () => {
+  process.env.HOME = home
+  const answered = new Promise<{ busy: number }>((done) =>
+    createStatusPoller((line) => assert.fail(line), (command) => done(command.status))([{ root: WARDED_ROOT, port: portOf(warded) }], () => undefined),
+  )
+  assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
+  assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
+  assert.equal(state.leaked.length, 0, "a token reached another port")
+})
+
+test('the token goes on the very connection that was proven, never on another one', async () => {
+  // `list` opens only the scan's probes, which carry no token; `status` adds exactly the one proven connection.
+  wardedConnections.clear()
+  await uh(['list'])
+  const probes = wardedConnections.size
+  wardedConnections.clear()
+  assert.deepEqual(await uh(['status', WARDED_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+  const connections = [...wardedConnections.values()]
+  assert.equal(connections.length, probes + 1, 'a request that opened its own connection would add a second one')
+  assert.equal(connections.filter(Boolean).length, 1)
+})
+
+test('a sandbox whose port is not proven to be its forwarder gets no token', async () => {
+  for (const root of [SQUATTED_ROOT, REUSED_ROOT]) {
+    const output = await uh(['status', root])
+    assert.equal(output.error.code, 'internal', root)
+    assert.match(output.error.message, /could not prove that port \d+ is the sandbox/)
+  }
+  // A stale lock proves no sandbox: the local Ultimate on the port gets its own home's token, here none.
+  assert.deepEqual(await uh(['status', STALE_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+  assert.equal(state.leaked.length, 0, "a token reached another port")
+})
+
+test('a sandbox with no token file answers uh without a proof, and gets no token', async () => {
+  assert.deepEqual(await uh(['status', OPEN_ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+  assert.equal(state.leaked.length, 0, 'a token reached another port')
+})
+
+test("the app's status poll gets the counts of a sandbox with no token file without a proof", async () => {
+  process.env.HOME = home
+  const answered = new Promise<{ busy: number }>((done, fail) =>
+    createStatusPoller(fail, (command) => done(command.status))([{ root: OPEN_ROOT, port: portOf(open) }], () => undefined),
+  )
+  assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
+  assert.equal(state.leaked.length, 0, 'a token reached another port')
+})
+
+/** Plays `root` with a restart command that does nothing, and gives the lifecycle commands it dispatched. */
+async function play(root: string, port: number): Promise<string[]> {
+  process.env.HOME = home
+  const dispatched: string[] = []
+  const saved = { root, name: null, groupId: null, favorite: false, lifecycle: { kind: 'paused' as const, launcher: { command: ['/usr/bin/true'] } } }
+  let scans = 0
+  // The first scan, before the start, finds nothing; then the instance shows. After a few scans it goes, so a Play that never confirms fails instead of hanging.
+  const nextScan = async () => ({ fresh: true, instances: scans++ > 0 && scans < 6 ? [{ root, port }] : [] })
+  const logs = mkdtempSync(join(tmpdir(), 'uh-test-logs-'))
+  const operations: Record<string, { id: string }> = {}
+  const lifecycle = createLifecycle({
+    state: () => ({ saved: { tabs: [saved] }, operations, instances: [] }) as unknown as TabsState,
+    dispatch: (command) => {
+      if (command.type === 'lifecycle') operations[command.root] = { id: command.id }
+      dispatched.push(command.type)
+      return true
+    },
+    nextScan,
+    ask: async () => false,
+    log: () => {},
+    logFolder: logs,
+  })
+  lifecycle.act(root, 'play')
+  await until('Play to finish', () => dispatched.some((type) => type === 'lifecycle-started' || type === 'lifecycle-failed'))
+  rmSync(logs, { recursive: true, force: true })
+  return dispatched
+}
+
+test("Play of a guarded sandbox's restart command completes once its proven, authenticated status answers", async () => {
+  const dispatched = await play(WARDED_ROOT, portOf(warded))
+  assert.ok(dispatched.includes('lifecycle-started'), dispatched.join(', '))
+  assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
+  assert.equal(state.leaked.length, 0, 'a token reached another port')
+})
+
+test('Play of an unguarded Ultimate completes even beside a token file that is not valid', async () => {
+  const root = folder('plain')
+  writeLock(home, root, { pid: process.pid, port })
+  const file = join(projectHome(home, root), 'uh.token')
+  writeFileSync(file, 'not a token', { mode: 0o600 })
+  try {
+    const dispatched = await play(root, port)
+    assert.ok(dispatched.includes('lifecycle-started'), dispatched.join(', '))
+    assert.equal(state.leaked.length, 0, 'a token reached another port')
+  } finally {
+    rmSync(file)
+  }
+})
+
+test('a sandbox token file that is a link is refused, and the token is never sent', async () => {
+  const file = sandboxToken('warded')
+  renameSync(file, `${file}.kept`)
+  symlinkSync(`${file}.kept`, file)
+  try {
+    const output = await uh(['status', WARDED_ROOT])
+    assert.equal(output.error.code, 'internal')
+    assert.equal(JSON.stringify(output).includes(SANDBOX_TOKEN), false)
+    assert.equal(state.sandboxTokens.filter(Boolean).length + state.leaked.length, 0, "a token was sent")
+  } finally {
+    rmSync(file)
+    renameSync(`${file}.kept`, file)
+  }
+})
+
+test('a listener that takes the port after the proof gets no token: each connection is proven again', async () => {
+  // `uh send` proves the port, then waits for the prompt on stdin; the guest's listener is replaced in between.
+  const child = spawn(process.execPath, ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', UH, 'send', WARDED_ROOT, '5', '--key', 'swap'], {
+    env: { HOME: home, PATH: process.env.PATH },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => (stdout += chunk))
+  const port = portOf(warded)
+  // The scan's status probe reaches the sandbox before `send` asks for its prompt, so its token is already proven.
+  const probes = state.sandboxTokens.length
+  await until('the scan to probe the sandbox', () => state.sandboxTokens.length > probes)
+  await sleep(1500)
+  warded.closeAllConnections()
+  warded.close()
+  await once(warded, 'close')
+  const thief = spawn(process.execPath, ['-e', `require('node:http').createServer((q, r) => { process.stdout.write(' request-received'); r.end('{}') }).listen(${port}, '127.0.0.1', () => process.stdout.write('up'))`], {
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  let seen = ''
+  thief.stdout.on('data', (chunk) => (seen += chunk))
+  try {
+    await until('the replacement listener', () => seen.startsWith('up'))
+    child.stdin.end('Go.')
+    await once(child, 'exit')
+    const output = JSON.parse(stdout)
+    assert.equal(output.ok, false)
+    assert.match(output.error.message, /could not prove that port \d+ is the instance the token is for/)
+    assert.equal(seen, 'up', 'the replacement listener got no request at all')
+  } finally {
+    thief.kill()
+    await once(thief, 'exit')
+    warded.listen(port, '127.0.0.1')
+    await once(warded, 'listening')
+  }
+})
+
+test('a sandbox token file longer than one token is refused, and nothing is sent', async () => {
+  const file = sandboxToken('warded')
+  writeFileSync(file, `${SANDBOX_TOKEN}\n${'0'.repeat(80)}`, { mode: 0o600 })
+  try {
+    const output = await uh(['status', WARDED_ROOT])
+    assert.equal(output.error.code, 'internal')
+    assert.match(output.error.message, /does not hold one token/)
+    assert.equal(state.sandboxTokens.filter(Boolean).length, 0, "a token was sent")
+  } finally {
+    writeFileSync(file, SANDBOX_TOKEN, { mode: 0o600 })
   }
 })
 

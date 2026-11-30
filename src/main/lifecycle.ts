@@ -2,9 +2,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { folderName, portOf, type Command, type Launcher, type LifecycleAction, type OperationId, type TabsState } from '../shared/tabs'
-import type { Sheet } from '../shared/menu'
-import { exited, findProject, readLauncher, signalSupervisor, startSupervisor, statusAnswers, verifyLauncher, verifySupervisor, type Scan } from './ultimate'
+import { folderName, portOf, type Command, type Launcher, type LifecycleAction, type OperationId, type TabsState } from '../shared/tabs.ts'
+import type { Sheet } from '../shared/menu.ts'
+import { exited, findProject, readLauncher, signalSupervisor, startSupervisor, statusAnswers, verifyLauncher, verifySupervisor, type Scan } from './ultimate.ts'
 
 const STOP_LATE_MS = 15000
 const START_LATE_MS = 30000
@@ -116,7 +116,7 @@ export function createLifecycle({ state, dispatch, nextScan, ask, log, logFolder
           // If the project runs, another start won the race, and Ultimate's lock refused this one.
           const endedBefore = ended
           const instance = runs(await freshScan(), root)
-          if (instance && (await statusAnswers(instance.port))) return void dispatch({ type: 'lifecycle-started', root, id })
+          if (instance && (await statusAnswers(root, instance.port, log))) return void dispatch({ type: 'lifecycle-started', root, id })
           if (endedBefore && !instance) throw new Error(lastLine(stderrPath) ?? endedBefore)
         }
       } finally {

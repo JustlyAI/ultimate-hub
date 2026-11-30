@@ -1,8 +1,15 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { test } from 'node:test'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
 import { createStatusPoller } from '../src/main/ultimate.ts'
+
+// The poll looks for a token under the home's projects, so it gets an empty home, never the developer's.
+process.env.HOME = realpathSync(mkdtempSync(join(tmpdir(), 'status-test-home-')))
+after(() => rmSync(process.env.HOME!, { recursive: true, force: true }))
 
 test('a project that stops and returns on the same port is asked again at once', { timeout: 3000 }, async () => {
   let calls = 0

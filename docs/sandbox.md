@@ -20,9 +20,9 @@ Hub sends SIGTERM only to the launcher, never to a process of the sandbox.
 
 ## Requirements
 
-Hub and the example launcher check the sandbox's Ultimate with `POST /api/extensions/status/actions/status`. They call it from outside the browser, with an `Origin` header for the instance's own port and no browser headers such as `Sec-Fetch-Site`. Ultimate must answer with 200 and a valid status result.
+Hub and the example launcher check the sandbox's Ultimate with `POST /api/extensions/status/actions/status`. They call it from outside the browser, with an `Origin` header for the instance's own port and no browser headers such as `Sec-Fetch-Site`. Ultimate must answer with 200 and a valid status result, or with 403 when it is guarded and its forwarder is proven (see "A guarded Ultimate in a sandbox" below).
 
-Some security extensions refuse API requests that do not come from Ultimate's own page. Such an Ultimate never passes this check. While the sandbox runs, the example launcher keeps waiting and writes no lock, so Hub shows no tab. Hub logs nothing about this, because there is no lock to read. To check, run the same curl as the example launcher below, using your port. A 403 means Ultimate refuses the request. Even with a lock, Hub does not show a sandbox whose status check fails.
+Some security extensions refuse API requests that do not come from Ultimate's own page. Such an Ultimate never passes this check. While the sandbox runs, the example launcher keeps waiting and writes no lock, so Hub shows no tab. Hub logs nothing about this, because there is no lock to read. To check, run the same curl as the example launcher below, using your port. A 403 means Ultimate refuses the request. Even with a lock, Hub does not show a sandbox whose status check fails, unless it is a 403 from a guarded sandbox with a proven forwarder.
 
 A local Ultimate is different: Hub proves it by its process and port, so it can still show a running tab when the status call is refused. The tab shows **Unknown** once any earlier status expires (after a minute). The reason is in `hub.log`, with `answered 403` for a refused request.
 
@@ -47,12 +47,21 @@ Write it to `~/.ultimate/projects/<any-name>.sandbox.lock`, beside the project f
 | `port` | The port on the host where Ultimate answers, on `127.0.0.1`. |
 | `project` | The absolute real path of the project on the host, with no symbolic links. Hub resolves it again and keys the tab by it. If the folder does not exist, Hub ignores the lock. |
 | `restart` | Optional. The command that starts the launcher again: an absolute program, then its arguments, all strings. A missing `restart` and `null` mean the same: Hub must not start this sandbox again. |
+| `forwarder` | Optional. `{"pid": …, "start": …}` of the host process that holds the port for the sandbox (for Docker Sandboxes, the `sbx` daemon), with its start time as for `start`. Write it only after the sandbox tool says it publishes this port for this sandbox and that process is the port's only listener. Hub needs it to send a token (below). |
 
 Hub ignores other fields.
 
+## A guarded Ultimate in a sandbox
+
+An Ultimate that refuses requests from outside its page (see Requirements) admits `uh` with a token (`docs/cli-contract.md`). For a sandbox, the token is the file `<name>.uh.token` beside `<name>.sandbox.lock`, never a file in the sandbox's project home, which the sandbox can write. Keep that folder out of every sandbox mount, so the guest can neither read nor plant the file.
+
+Before each `uh` command, `uh` proves that the port is the sandbox's: the launcher runs with its start time, the `forwarder` runs with its start time, both as your user, and the forwarder is the only process that listens on the port. Only then does it read the token. Each request then opens its own connection, and `uh` sends the header only after `lsof` shows that the forwarder holds the other end of that connection, so a process that takes the port later gets no request. A lock without `forwarder` gets no token. A token file that holds anything but one token of 64 hex characters is refused. A lock whose port another process holds, or whose forwarder pid now belongs to a later process, makes `uh` stop with `internal` and send nothing. While a lock of the root has a live launcher, `uh` never reads the token of the sandbox's own home, even when an `ultimate.lock` there names the root.
+
+Such an Ultimate answers Hub's status call with 403, so Hub also shows a sandbox whose launcher runs, whose status call gets exactly 403, and whose port is proven to be its forwarder. A timeout, a 5xx or an answer of another format still hides it.
+
 ## What Hub does
 
-- **Show.** At each scan, about once a second, Hub shows the project when the launcher runs with that start time and with your user, and Ultimate's status action answers on the port. When Ultimate stops answering, the tab goes, even if the launcher still runs.
+- **Show.** At each scan, about once a second, Hub shows the project when the launcher runs with that start time and with your user, and Ultimate's status action answers on the port, or answers 403 and its forwarder is proven (above). When Ultimate stops answering, the tab goes, even if the launcher still runs.
 - **Pause.** Hub saves `restart` in its `tabs.json`, then sends SIGTERM to the launcher. If the lock has no `restart`, Hub refuses Pause.
 - **Start.** Hub runs the saved `restart` with no shell, detached, in the project folder, with the login shell's `PATH` and with no `ULTIMATE_HOME` or `ULTIMATE_PORT`. If that process exits before a new sandbox lock proves the sandbox, the start failed. So `restart` must run the launcher, not a command that exits at once.
 - **Close.** Hub sends SIGTERM to the launcher.

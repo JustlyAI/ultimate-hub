@@ -103,17 +103,18 @@ Keys apply on **this machine only** (where `uh` runs).
 
 An Ultimate whose extension refuses API requests that do not come from its own page can admit `uh` with a token. The extension must accept the header on the requests below; `uh` does not change its access rules.
 
-- The token is a file named **`uh.token`** in the instance's project home (`~/.ultimate/projects/<name>-<hash>/`, the folder whose `ultimate.lock` names the root and the running port). Use 64 hex characters, mode `0600`. The instance's owner creates it; `uh` never writes it.
+- The token is a file named **`uh.token`** in the instance's project home (`~/.ultimate/projects/<name>-<hash>/`, the folder whose `ultimate.lock` names the root and the running port, whose process listens there). Use 64 hex characters, mode `0600`. The instance's owner creates it; `uh` never writes it.
+- For an Ultimate in a sandbox, the token is `<name>.uh.token` beside its `<name>.sandbox.lock`, and `uh` sends it only after it has proved that the port's only listener is the forwarder in the lock (`docs/sandbox.md`). If it cannot prove that, it gives `internal` and sends nothing.
 - When the file exists, `uh` sends it in the **`X-Uh-Token`** header with each request to that root, and to no other Ultimate. A file that is a link, of another user, or readable by group or others gives `internal`, and `uh` sends nothing.
 - The extension needs to admit the token on the requests `uh` makes: the status action, `GET /api/events` and its board subscription, new conversation, submit, and history. It should never log the token or request content.
 - If the extension answers 403 for a missing or wrong token, `uh` gives `protocol`.
 - The extension should reread the file on each request so deleting it revokes access and writing a new token rotates it without a restart.
 - `uh` supports both older and batched subscription paths. An extension that admits only batched subscriptions needs a current Ultimate for `read` and `wait`.
-- The Hub app's status poll never reads or sends the token (`src/main/ultimate.ts` `readUhToken`, called only from `src/cli/uh.ts`).
+- The Hub app's status poll sends the token too, on the same terms as `uh` (`src/main/ultimate.ts` `readUhToken`), so a guarded instance's tab shows its counts. Hub's discovery probe never sends it.
 
 ## Known limits
 
-- Only Ultimates under `~/.ultimate/projects/` with a proven lock are visible (same rules as the Hub app). A local Ultimate is proven when the process in its lock listens on the lock's port. An Ultimate in a sandbox is proven by the lock in `docs/sandbox.md`: its launcher runs with the start time and user in the lock, and Ultimate's status action answers on the port. `list` rows have the same fields for both.
+- Only Ultimates under `~/.ultimate/projects/` with a proven lock are visible (same rules as the Hub app). A local Ultimate is proven when the process in its lock listens on the lock's port. An Ultimate in a sandbox is proven by the lock in `docs/sandbox.md`: its launcher runs with the start time and user in the lock, and Ultimate's status action answers on the port, or answers 403 and the port's listener is proven to be the sandbox's forwarder. `list` rows have the same fields for both.
 - If `lsof` fails, `list` returns `internal`, and sandboxes go with the rest of the list.
 - Discovery uses macOS `lsof` and `ps`. On other systems, `list` and any command that needs a running instance may return `internal` until port detection works there.
 - `uh` does not start, pause, or stop Ultimate. Start the instance yourself.

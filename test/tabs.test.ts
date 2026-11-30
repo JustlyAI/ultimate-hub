@@ -259,16 +259,27 @@ test('a port that passes between projects follows each root, never the port', ()
 
 test('a sandbox lock needs a start time, and its restart is an absolute program with arguments', () => {
   const lock = { pid: 7, start: 'Tue Nov  3 10:53:38 2026', port: 4799, project: '/p', restart: ['/usr/local/bin/box', 'up', '/p'] }
-  assert.deepEqual(parseSandboxLock(JSON.stringify(lock)), { ...lock, start: 'Tue Nov 3 10:53:38 2026' })
+  assert.deepEqual(parseSandboxLock(JSON.stringify(lock)), { ...lock, start: 'Tue Nov 3 10:53:38 2026', forwarder: null })
   const { restart: _restart, ...withoutRestart } = lock
   assert.equal(parseSandboxLock(JSON.stringify(withoutRestart)).restart, null)
   assert.equal(parseSandboxLock(JSON.stringify({ ...lock, restart: null })).restart, null)
-  for (const bad of [{ start: undefined }, { start: ' ' }, { restart: [] }, { restart: ['box', 'up'] }, { restart: ['/box', 1] }, { port: 0 }])
+  const forwarder = { pid: 9, start: 'Tue Nov  3 09:00:00 2026' }
+  assert.deepEqual(parseSandboxLock(JSON.stringify({ ...lock, forwarder })).forwarder, { pid: 9, start: 'Tue Nov 3 09:00:00 2026' })
+  for (const bad of [
+    { start: undefined },
+    { start: ' ' },
+    { restart: [] },
+    { restart: ['box', 'up'] },
+    { restart: ['/box', 1] },
+    { port: 0 },
+    { forwarder: { pid: 0, start: forwarder.start } },
+    { forwarder: { pid: 9 } },
+  ])
     assert.throws(() => parseSandboxLock(JSON.stringify({ ...lock, ...bad })), `should reject ${JSON.stringify(bad)}`)
 })
 
 test('a local Ultimate wins its project and port, then the newest sandbox launch wins its project and port', () => {
-  const box = (pid: number, start: string, port: number, project: string) => ({ pid, start, port, project, restart: null })
+  const box = (pid: number, start: string, port: number, project: string) => ({ pid, start, port, project, restart: null, forwarder: null })
   const old = box(10, 'Tue Nov 17 10:00:00 2026', 5001, '/a')
   const newer = box(11, 'Tue Nov 17 11:00:00 2026', 5002, '/a')
   const sameSecond = box(12, 'Tue Nov 17 11:00:00 2026', 5003, '/a')
