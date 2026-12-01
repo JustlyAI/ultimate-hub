@@ -253,15 +253,15 @@ test('list gives the name and group that the label file beside a home or a sandb
   const guardedLabels = `${projectHome(home, GUARDED_ROOT)}.hub.json`
   const boxedLabels = join(home, '.ultimate', 'projects', 'boxed.hub.json')
   const nulledLabels = join(home, '.ultimate', 'projects', 'nulled.hub.json')
-  labels(guardedLabels, JSON.stringify({ name: ' 100001-0001 · Maite ', group: 'Maite' }))
+  labels(guardedLabels, JSON.stringify({ name: ' Website · Staging ', group: 'Clients' }))
   labels(boxedLabels, JSON.stringify({ name: 'Room' }))
-  labels(nulledLabels, JSON.stringify({ name: 'bad\nname', group: 'Maite' }))
+  labels(nulledLabels, JSON.stringify({ name: 'bad\nname', group: 'Clients' }))
   // A guest writes its own home: a label file inside it is never read.
   labels(join(projectHome(home, ROOT), 'hub.json'), JSON.stringify({ name: 'planted' }))
   try {
     const { ultimates } = await uh(['list'])
     const rowOf = (root: string) => ultimates.find((row: { root: string }) => row.root === root)
-    assert.deepEqual(rowOf(GUARDED_ROOT), { root: GUARDED_ROOT, name: '100001-0001 · Maite', group: 'Maite', port: guardedPort })
+    assert.deepEqual(rowOf(GUARDED_ROOT), { root: GUARDED_ROOT, name: 'Website · Staging', group: 'Clients', port: guardedPort })
     assert.deepEqual(rowOf(BOXED_ROOT), { root: BOXED_ROOT, name: 'Room', group: null, port: boxedPort })
     assert.deepEqual(rowOf(NULLED_ROOT), { root: NULLED_ROOT, name: 'nulled', group: null, port: nulledPort }, 'a bad label file suggests nothing')
     assert.equal(rowOf(ROOT).name, 'alpha')

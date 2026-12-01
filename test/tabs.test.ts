@@ -59,16 +59,16 @@ test('running projects appear with the folder name and the first one is selected
 })
 
 test('a new tab takes the suggested name and group once, and the user\'s own choices win', () => {
-  const maite = { id: 'g1' as GroupId, name: 'Maite', collapsed: false }
+  const clients = { id: 'g1' as GroupId, name: 'Clients', collapsed: false }
   const suggest = (root: string, port: number, name: string | null, group: string | null): Instance => ({ root, port, suggested: { name, group } })
   let state = run(
-    initialState({ ...savedOf(saved(D, 'Mine')), groups: [maite] }),
-    scan(suggest(A, 4747, '100001-0001 · Maite', 'maite'), suggest(B, 4748, 'Room', 'Matters'), suggest(C, 4749, 'Other', 'Matters'), suggest(D, 4750, 'Ignored', 'Maite')),
+    initialState({ ...savedOf(saved(D, 'Mine')), groups: [clients] }),
+    scan(suggest(A, 4747, 'Website · Staging', 'clients'), suggest(B, 4748, 'Service', 'Work'), suggest(C, 4749, 'Other', 'Work'), suggest(D, 4750, 'Ignored', 'Clients')),
   )
   const { groups, ungrouped } = sidebarOf(state)
-  assert.deepEqual(groups.map(({ name, rows }) => [name, rows.map((row) => row.label)]), [['Maite', ['100001-0001 · Maite']], ['Matters', ['Room', 'Other']]], 'an existing group is joined, a new one is made once')
+  assert.deepEqual(groups.map(({ name, rows }) => [name, rows.map((row) => row.label)]), [['Clients', ['Website · Staging']], ['Work', ['Service', 'Other']]], 'an existing group is joined, a new one is made once')
   assert.deepEqual(ungrouped.map((row) => row.label), ['Mine'], 'a known tab keeps its own name and group')
-  state = run(state, { type: 'rename', root: A, name: 'Pinned' }, { type: 'move-to-group', root: A, groupId: null }, scan(suggest(A, 4747, 'Again', 'Maite')))
+  state = run(state, { type: 'rename', root: A, name: 'Pinned' }, { type: 'move-to-group', root: A, groupId: null }, scan(suggest(A, 4747, 'Again', 'Clients')))
   assert.deepEqual(sidebarOf(state).ungrouped.map((row) => row.label), ['Mine', 'Pinned'], 'a rename and a move stay after the next scan')
 })
 
