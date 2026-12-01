@@ -10,6 +10,7 @@ User-visible changes to Ultimate Hub, in [Keep a Changelog](https://keepachangel
 - Show and control Ultimates in sandboxes; do not use an older Hub with a paused sandbox, or saved tabs can be lost. (#13)
 - Let `uh` use an optional per-instance access token for Ultimates that restrict API requests. (#17)
 - Show, poll, start and reach guarded sandboxes with `uh`: Hub sends a sandbox's host-only token only once the port's listener is proven to be the sandbox's forwarder. (#22)
+- Let the process that starts an Ultimate suggest its tab's name and group in a label file beside its home; `uh list` gives them as `name` and `group`. A user's rename or move always wins.
 - Star a tab to also show it under Favorites; the tab stays in its group, and the star and the section's collapsed state are saved. (#20)
 
 ### Changed

@@ -11,7 +11,11 @@ export const TITLE_BAR = 46
 export type Instance = {
   root: string // Absolute project path. This is the identity.
   port: number
+  suggested?: Suggestion // From the launcher's label file (docs/labels.md). A tab takes it once, when it first appears.
 }
+
+/** The name and group that the process that started an Ultimate suggests for its tab. */
+export type Suggestion = { name: string | null; group: string | null }
 
 declare const groupIdBrand: unique symbol
 /** The renderer makes it, so that the reducer stays pure. */
@@ -200,6 +204,25 @@ export function groupNameRefusal(groups: readonly UserGroup[], name: string, ren
   return null
 }
 
+const groupNamed = (groups: readonly UserGroup[], name: string | null | undefined) =>
+  name ? groups.find((group) => group.name.toLowerCase() === name.trim().toLowerCase()) : undefined
+
+/**
+ * A suggested group joins the user's group of that name, or is made at the end of the list. Its id comes from its name
+ * and the ids in use, so that the pure reducer can make it.
+ */
+function withSuggestedGroups(groups: UserGroup[], fresh: readonly Instance[]): UserGroup[] {
+  let next = groups
+  for (const { suggested } of fresh) {
+    const name = suggested?.group?.trim()
+    if (!name || groupNamed(next, name) || groupNameRefusal(next, name) !== null) continue
+    let id = `suggested:${name.toLowerCase()}`
+    for (let n = 2; next.some((group) => group.id === id); n++) id = `suggested:${name.toLowerCase()}:${n}`
+    next = [...next, { id: id as GroupId, name, collapsed: false }]
+  }
+  return next
+}
+
 export const initialState = (saved: Saved): TabsState => ({
   saved,
   instances: [],
@@ -337,9 +360,15 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
   const groupExists = (id: GroupId) => groups.some((group) => group.id === id)
   switch (command.type) {
     case 'scan': {
-      const added = command.instances
-        .filter(({ root }) => !tabs.some((tab) => tab.root === root))
-        .map(({ root }) => ({ root, name: null, groupId: null, lifecycle: null, favorite: false }))
+      const fresh = command.instances.filter(({ root }) => !tabs.some((tab) => tab.root === root))
+      const suggestedGroups = withSuggestedGroups(groups, fresh)
+      const added = fresh.map(({ root, suggested }) => ({
+        root,
+        name: suggested?.name ?? null,
+        groupId: groupNamed(suggestedGroups, suggested?.group)?.id ?? null,
+        lifecycle: null,
+        favorite: false,
+      }))
       // A status belongs to one process. A stopped tab has none, and a new port is a new process.
       const watched = Object.fromEntries(
         command.instances.flatMap(({ root, port }) => {
@@ -348,7 +377,7 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
         }),
       )
       const kept = command.fresh ? recovered(state, new Set(command.instances.map(({ root }) => root))) : tabs
-      return { ...withTabs([...kept, ...added]), instances: command.instances, watched }
+      return { ...state, saved: { ...state.saved, groups: suggestedGroups, tabs: [...kept, ...added] }, instances: command.instances, watched }
     }
     case 'select':
       // A native menu can answer after its tab has left the list.

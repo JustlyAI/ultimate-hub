@@ -77,7 +77,13 @@ const commands: Record<string, Spec> = {
   list: {
     positionals: 0,
     options: [],
-    run: async () => ({ ultimates: (await running()).map(({ root, port }) => ({ root, name: basename(root), port })) }),
+    run: async () => ({
+      ultimates: (await running()).map(({ root, port, suggested }) => {
+        const name = suggested?.name ?? basename(root)
+        const group = suggested?.group ?? null
+        return { root, name, group, port }
+      }),
+    }),
   },
   status: {
     positionals: 1,

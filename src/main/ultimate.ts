@@ -6,7 +6,7 @@ import { homedir, userInfo } from 'node:os'
 import { type IncomingMessage, request as httpRequest } from 'node:http'
 import { connect, type Socket } from 'node:net'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { type Command, type Instance, type InstanceStatus, type Launcher, isCommand } from '../shared/tabs.ts'
+import { type Command, type Instance, type InstanceStatus, type Launcher, type Suggestion, isCommand } from '../shared/tabs.ts'
 
 // All knowledge of Ultimate's files lives here, because their format can change without notice.
 
@@ -295,17 +295,17 @@ async function sandboxRuns(lock: SandboxLock): Promise<boolean> {
 }
 
 /** Local locks whose process owns the lock's port. While a project starts, its lock can hold a port that another project owns. */
-const provenLocal = (locks: Lock[], listeners: Listeners) => locks.filter((lock) => listeners.get(lock.pid)?.has(lock.port))
+const provenLocal = <T extends Lock>(locks: T[], listeners: Listeners) => locks.filter((lock) => listeners.get(lock.pid)?.has(lock.port))
 
 /**
  * The sandbox that Hub shows for each project, from the sandboxes that run. A proven local Ultimate wins its project and
  * its port. Of the rest, the newest launch wins its project and its port, so a launcher that did not remove its lock never
  * hides or takes the place of a newer one. The scan and each stop use this one rule, so a stop signals the shown launcher.
  */
-export function chooseSandboxes(local: Lock[], running: SandboxLock[]): Map<string, SandboxLock> {
+export function chooseSandboxes<T extends SandboxLock>(local: Lock[], running: T[]): Map<string, T> {
   const projects = new Set(local.map(({ project }) => project))
   const ports = new Set(local.map(({ port }) => port))
-  const chosen = new Map<string, SandboxLock>()
+  const chosen = new Map<string, T>()
   const newestFirst = [...running].sort((a, b) => Date.parse(b.start) - Date.parse(a.start) || b.pid - a.pid)
   for (const lock of newestFirst) {
     if (projects.has(lock.project) || ports.has(lock.port)) continue
@@ -316,7 +316,7 @@ export function chooseSandboxes(local: Lock[], running: SandboxLock[]): Map<stri
   return chosen
 }
 
-async function shownSandboxes(local: Lock[], sandboxes: SandboxLock[]): Promise<Map<string, SandboxLock>> {
+async function shownSandboxes<T extends SandboxLock>(local: Lock[], sandboxes: T[]): Promise<Map<string, T>> {
   const runs = await Promise.all(sandboxes.map(sandboxRuns))
   return chooseSandboxes(local, sandboxes.filter((_, at) => runs[at]))
 }
@@ -325,8 +325,30 @@ async function provenInstances(listeners: Listeners, log: Log): Promise<Instance
   const { locks, sandboxes } = await readLocks(log)
   const local = provenLocal(locks, listeners)
   const instances = new Map<string, Instance>()
-  for (const { project, port } of [...local, ...(await shownSandboxes(local, sandboxes)).values()]) instances.set(project, { root: project, port })
+  for (const { project, port, file } of [...local, ...(await shownSandboxes(local, sandboxes)).values()]) {
+    const suggested = await readLock(labelFileOf(file), parseLabels, log)
+    instances.set(project, { root: project, port, ...(suggested && { suggested }) })
+  }
   return [...instances.values()].sort((a, b) => a.root.localeCompare(b.root))
+}
+
+const LABEL_MAX = 60
+
+/** `<home>.hub.json` beside the home of `<home>/ultimate.lock` and beside `<home>.sandbox.lock`: outside the home, where no sandbox mount reaches. */
+const labelFileOf = (lockFile: string) =>
+  lockFile.endsWith(SANDBOX_LOCK) ? `${lockFile.slice(0, -SANDBOX_LOCK.length)}.hub.json` : `${dirname(lockFile)}.hub.json`
+
+function labelOf(value: unknown, field: string): string | null {
+  if (value == null) return null
+  if (typeof value !== 'string' || value.trim() === '' || [...value.trim()].length > LABEL_MAX || /\p{Cc}/u.test(value))
+    throw new Error(`labels have no valid ${field}`)
+  return value.trim()
+}
+
+/** The label file of docs/labels.md. Each field is optional. */
+export function parseLabels(text: string): Suggestion {
+  const { name, group } = JSON.parse(text) ?? {}
+  return { name: labelOf(name, 'name'), group: labelOf(group, 'group') }
 }
 
 /** `fresh` is false when lsof failed. Such a scan cannot prove that a project stopped. */

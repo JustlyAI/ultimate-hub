@@ -51,7 +51,7 @@ Command-specific fields are listed below.
 
 | Command | On success (`ok: true`) |
 | --- | --- |
-| `uh list` | `ultimates: [{ root, name, port }]` |
+| `uh list` | `ultimates: [{ root, name, group, port }]`. `name` is the name its label file suggests, else the root's folder name. `group` is the suggested group, else `null` ([labels.md](labels.md)). |
 | `uh status <ultimate>` | `busy`, `questions`, `failures` (numbers) |
 | `uh conversations <ultimate>` | `conversations: [{ id, title, busy }]` |
 | `uh new <ultimate> --key K [--title T]` | `conversation` (number) |
