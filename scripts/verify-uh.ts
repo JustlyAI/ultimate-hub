@@ -54,7 +54,7 @@ try {
 
   await check(section, 'list gives the running Ultimate', async () => {
     const output = await uh(['list'])
-    assert.deepEqual(output, { ok: true, ultimates: [{ root, name: basename(root), port }] })
+    assert.deepEqual(output, { ok: true, ultimates: [{ root, name: basename(root), port, group: null }] })
     return show(output)
   })
 
