@@ -12,6 +12,7 @@ User-visible changes to Ultimate Hub, in [Keep a Changelog](https://keepachangel
 - Show, poll, start and reach guarded sandboxes with `uh`: Hub sends a sandbox's host-only token only once the port's listener is proven to be the sandbox's forwarder. (#22)
 - Let the process that starts an Ultimate suggest its tab's name and group in a label file beside its home; `uh list` gives them as `name` and `group`. A user's rename or move always wins. (#25)
 - Star a tab to also show it under Favorites; the tab stays in its group, and the star and the section's collapsed state are saved. (#20)
+- Show an Ultimate that runs on another machine: `bin/remote-ultimate` keeps an SSH forward of its port and the sandbox lock, and connects again when the link drops. (#29)
 
 ### Changed
 
