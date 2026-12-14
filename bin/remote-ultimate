@@ -1,0 +1,55 @@
+#!/bin/sh
+# Usage: remote-ultimate <ssh-host> <port> <project>
+# Shows an Ultimate that runs on another machine in Ultimate Hub (docs/sandbox.md).
+# It forwards 127.0.0.1:<port> to the same port on <ssh-host>, connects again when the link drops, and keeps a
+# sandbox lock while it runs. <project> is a folder on this Mac that stands for the remote project.
+set -eu
+[ $# -eq 3 ] || { echo "usage: remote-ultimate <ssh-host> <port> <project>" >&2; exit 2; }
+host=$1
+port=$2
+project=$(cd "$3" && pwd -P)
+self=$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")
+case $port in '' | *[!0-9]*) echo "remote-ultimate: the port must be a number" >&2; exit 2 ;; esac
+# The lock is JSON, and this script does not escape it.
+case $host$project$self in *[\"\\[:cntrl:]]*) echo "remote-ultimate: a host or a path has a quote, a backslash or a control character" >&2; exit 2 ;; esac
+
+# The name that Ultimate gives the home of a project: the folder's name and the start of its path's hash.
+lock="$HOME/.ultimate/projects/$(basename "$project")-$(printf %s "$project" | shasum -a 256 | cut -c1-8).sandbox.lock"
+started() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/ $//'; }
+
+# One launcher for each project: stop here when the launcher of the lock still runs.
+if [ -f "$lock" ]; then
+  owner=$(sed -n 's/^{"pid":\([0-9]*\),"start":"\([^"]*\)".*/\1 \2/p' "$lock")
+  if [ -n "$owner" ] && [ "$(started "${owner%% *}")" = "${owner#* }" ]; then
+    echo "remote-ultimate: launcher ${owner%% *} already forwards $project" >&2
+    exit 0
+  fi
+fi
+
+child=
+trap 'rm -f "$lock" "$lock.tmp"' EXIT
+trap '[ -z "$child" ] || kill "$child" 2>/dev/null; exit 0' TERM INT HUP
+
+mkdir -p "$(dirname "$lock")"
+printf '{"pid":%s,"start":"%s","port":%s,"project":"%s","restart":["%s","%s","%s","%s"]}\n' \
+  $$ "$(started $$)" "$port" "$project" "$self" "$host" "$port" "$project" >"$lock.tmp"
+mv "$lock.tmp" "$lock"
+
+# Ultimate admits a request only when the port in its address is Ultimate's own port, so both ends use one number.
+# Each wait is on a background process, so that a signal stops the launcher at once.
+delay=2
+while :; do
+  began=$(date +%s)
+  ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=10 \
+    -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+    -L "127.0.0.1:$port:127.0.0.1:$port" -- "$host" </dev/null &
+  child=$!
+  wait "$child" || true
+  # A link that held for a minute was good, so the next attempt comes soon.
+  [ $(($(date +%s) - began)) -lt 60 ] || delay=2
+  sleep "$delay" &
+  child=$!
+  wait "$child" || true
+  delay=$((delay * 2))
+  [ "$delay" -le 30 ] || delay=30
+done

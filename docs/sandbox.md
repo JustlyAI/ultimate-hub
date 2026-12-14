@@ -1,6 +1,6 @@
 # Ultimate in a sandbox
 
-Hub can show and control an Ultimate that runs in a sandbox: a Docker container, Docker Sandboxes (`sbx`), a dev container, Podman, a Lima or other VM, or a remote machine through an SSH tunnel. Hub does not know the sandbox tool. It needs one file from the process that starts the sandbox.
+Hub can show and control an Ultimate that runs in a sandbox: a Docker container, Docker Sandboxes (`sbx`), a dev container, Podman, a Lima or other VM, or a remote machine through an SSH tunnel. Hub does not know the sandbox tool. It needs one file from the process that starts the sandbox. For a remote machine, the launcher is in the repository: see [An Ultimate on another machine](#an-ultimate-on-another-machine).
 
 ## Why a sandbox needs its own lock
 
@@ -78,6 +78,46 @@ If two live locks name the same project or the same port, Hub shows one: the new
 ## Trust
 
 Hub trusts the sandbox lock as much as `ultimate.lock`: both are files in your home folder. Hub runs `restart` as you and signals `pid` as you, after it checks the start time and the user. A launcher must not put untrusted text, such as a project name from another person, into `restart` without care.
+
+## An Ultimate on another machine
+
+`bin/remote-ultimate` is a launcher for an Ultimate that already runs on a machine that you reach with SSH: a server, a VM, or a machine on your Tailscale network. It starts and stops nothing there. It holds an SSH forward of the Ultimate's port, and keeps the sandbox lock while it runs.
+
+```sh
+bin/remote-ultimate <ssh-host> <port> <project>
+```
+
+| Argument | Value |
+| --- | --- |
+| `ssh-host` | The target as you give it to `ssh`, such as a Host from `~/.ssh/config`. SSH must log in with a key and ask no question. |
+| `port` | The port of the Ultimate on the other machine. The launcher takes the same port on this Mac, because Ultimate refuses a request whose address has another port. Start the remote Ultimate with `--port` on a port that this Mac does not use. A local Ultimate takes the first free port from 4747, so use a port far from it, such as 14747. |
+| `project` | A folder on this Mac that stands for the remote project. Hub keys the tab by it, and the terminal panel opens there. An empty folder is enough. Do not use a folder where a local Ultimate also runs, because the local one wins the tab. |
+
+- **Link.** When the link drops, the tab goes. The launcher tries again after 2 seconds, then waits twice as long each time, up to 30 seconds. The tab returns when Ultimate answers again. This covers sleep, a change of network, and Tailscale that is off for a time.
+- **Pause, Play and Close.** Pause and Close stop the launcher, which closes the forward. The Ultimate continues on the other machine. Play starts the launcher again.
+- **One launcher for each project.** The lock is `<home>.sandbox.lock`, where `<home>` is the name that Ultimate gives the home of `<project>`: the folder's name, a hyphen, and the first 8 hex characters of the SHA-256 of its path. A second launcher of the same project stops at once. Put a label file at `<home>.hub.json` (see [labels.md](labels.md)).
+- **No token.** The lock has no `forwarder`, so a guarded Ultimate gets no token and does not show.
+
+To start a launcher at login and after a crash, use a launchd agent in `~/Library/LaunchAgents/`. Copy the script to a path that does not change, because the lock's `restart` and the agent both name it. With `SuccessfulExit` false, launchd leaves the launcher stopped after Pause or Close.
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>ultimate-hub.remote.website</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/me/.local/bin/remote-ultimate</string>
+    <string>my-server</string>
+    <string>14747</string>
+    <string>/Users/me/remote/website</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+</dict>
+</plist>
+```
 
 ## Example launcher
 
