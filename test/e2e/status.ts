@@ -18,7 +18,7 @@ const calls = async (stub: Stub): Promise<Call[]> => (await fetch(`http://127.0.
 const hits = async (stub: Stub) => Number(await (await fetch(`http://127.0.0.1:${stub.port}/hits`)).text())
 const control = (stub: Stub, value: object) => fetch(`http://127.0.0.1:${stub.port}/status-control`, { method: 'POST', body: JSON.stringify(value) })
 
-const asking = (count: number) => ({ result: { questions: { count }, busy: 0, failures: [], extensions: [] } })
+const asking = (count: number) => ({ result: { waiting: count, busy: 0, failures: [], extensions: [] } })
 const busy = (count: number) => ({ result: { questions: { count: 0 }, busy: count, failures: [], extensions: [] } })
 const failedAt = (at: number) => ({ result: { questions: { count: 0 }, busy: 0, failures: [{ conversation: 1, title: 'A run', at, error: 'scripted', retried: false }], extensions: [] } })
 

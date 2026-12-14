@@ -515,6 +515,12 @@ test('moving after a target keeps the tab next to it, ahead of later tabs in the
   assert.deepEqual(labels(run(state, { type: 'move', root: A, target: '/p/gone', place: 'before' })), ['beta', 'alpha', 'gamma'])
 })
 
+test('a current status answer counts open questions in waiting, and an older questions field wins', () => {
+  assert.deepEqual(parseStatus('{"result":{"at":1,"waiting":2,"busy":0,"idle":1,"extensions":[]}}'), { questions: 2, failures: 0, busy: 0 })
+  assert.equal(parseStatus('{"result":{"questions":{"count":1},"waiting":9}}').questions, 1)
+  assert.equal(parseStatus('{"result":{"questions":{},"waiting":2}}').questions, 0)
+})
+
 test('a status answer with absent fields means zero', () => {
   assert.deepEqual(parseStatus('{"result":{}}'), { questions: 0, failures: 0, busy: 0 })
   assert.deepEqual(
@@ -523,7 +529,6 @@ test('a status answer with absent fields means zero', () => {
   )
   assert.deepEqual(parseStatus('{"result":{"questions":{},"busy":1}}'), { questions: 0, failures: 0, busy: 1 })
   // Current Ultimates count open questions in waiting, with no questions field.
-  assert.deepEqual(parseStatus('{"result":{"at":1,"waiting":2,"busy":0,"idle":1,"extensions":[]}}'), { questions: 2, failures: 0, busy: 0 })
 })
 
 test('a status answer that is not the known format is an error, so the last status stays', () => {

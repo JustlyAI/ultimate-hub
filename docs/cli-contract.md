@@ -52,7 +52,7 @@ Command-specific fields are listed below.
 | Command | On success (`ok: true`) |
 | --- | --- |
 | `uh list` | `ultimates: [{ root, name, group, port }]`. `name` is the name its label file suggests, else the root's folder name. `group` is the suggested group, else `null` ([labels.md](labels.md)). |
-| `uh status <ultimate>` | `busy`, `questions`, `failures` (numbers). `questions` is what Ultimate's status gives as `waiting`: every message to the user that waits on their answer, as its Inbox shows. An older Ultimate gives it as `questions.count`. |
+| `uh status <ultimate>` | `busy`, `questions`, `failures` (numbers). `questions` is what Ultimate's status gives as `waiting`: every message to the user that waits on their answer (other Inbox items do not count). An older Ultimate gives it as `questions.count`. |
 | `uh conversations <ultimate>` | `conversations: [{ id, title, busy }]` |
 | `uh new <ultimate> --key K [--title T]` | `conversation` (number) |
 | `uh send <ultimate> <conversation> --key K` | `submission` (number). Prompt from **stdin** (must be non-empty after trim). |
