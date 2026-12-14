@@ -21,7 +21,7 @@ User-visible changes to Ultimate Hub, in [Keep a Changelog](https://keepachangel
 
 ### Fixed
 
-- Show open questions again under Needs You, on the rail and in `uh status` for current Ultimates, which report them as `waiting`. Older Ultimates still work.
+- Show open questions again under Needs You, on the rail and in `uh status` for current Ultimates, which report them as `waiting`. Older Ultimates still work. (#28)
 - `uh read` and `uh wait` work with Ultimate's batched event subscriptions, while still supporting older installs. (#15)
 - Restore the README's known limits and independence note. (#1)
 - Let a drag above the pages move the window. (#4)
