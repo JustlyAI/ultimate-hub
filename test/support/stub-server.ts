@@ -59,7 +59,7 @@ async function answerStatus(request: IncomingMessage, response: ServerResponse) 
   }
   if (control.raw !== undefined) return response.end(control.raw)
   const since = call.args.since ?? at - DAY
-  const result = control.result ?? { questions: { count: 0 }, busy: 0, failures: [], extensions: [] }
+  const result = control.result ?? { waiting: 0, busy: 0, failures: [], extensions: [] }
   response.end(
     JSON.stringify({ result: { at, ...result, ...(result.failures ? { failures: result.failures.filter((failure) => failure.at >= since) } : {}) } }),
   )

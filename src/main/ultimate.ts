@@ -378,15 +378,18 @@ function countOf(value: unknown, field: string): number {
   return value as number
 }
 
-/** A field that another extension owns is absent while that extension is off. A wrong type means a new format. */
+/**
+ * A field that another extension owns is absent while that extension is off. A wrong type means a new format. Older
+ * Ultimates count open questions in `questions.count`; current ones in `waiting`, the messages owed a user's answer.
+ */
 export function parseStatus(text: string): InstanceStatus {
   const { result } = JSON.parse(text)
   if (typeof result !== 'object' || result === null) throw new Error('status has no result')
-  const { questions, failures, busy } = result
+  const { questions, waiting, failures, busy } = result
   if (questions !== undefined && (typeof questions !== 'object' || questions === null)) throw new Error('status has no valid questions')
   if (failures !== undefined && !Array.isArray(failures)) throw new Error('status has no valid failures')
   return {
-    questions: countOf(questions?.count, 'questions'),
+    questions: questions === undefined ? countOf(waiting, 'waiting') : countOf(questions.count, 'questions'),
     failures: failures?.length ?? 0,
     busy: countOf(busy, 'busy'),
   }

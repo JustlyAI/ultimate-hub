@@ -430,8 +430,11 @@ export async function runStubStatusChecks(check: Check) {
 async function readReal(port: number, since?: number) {
   const origin = `http://127.0.0.1:${port}`
   const response = await fetch(`${origin}${STATUS_PATH}`, { method: 'POST', headers: { Origin: origin }, body: JSON.stringify({ args: since === undefined ? {} : { since } }) })
-  return ((await response.json()) as { result: { questions: { count: number }; busy: number; failures?: unknown[] } }).result
+  return ((await response.json()) as { result: { questions?: { count: number }; waiting?: number; busy: number; failures?: unknown[] } }).result
 }
+
+/** Older Ultimates count open questions in questions.count, current ones in waiting. */
+const openOf = (answer: Awaited<ReturnType<typeof readReal>>) => answer.questions?.count ?? answer.waiting
 
 export async function runRealStatusChecks(check: Check) {
   const section = 'real status'
@@ -456,16 +459,16 @@ export async function runRealStatusChecks(check: Check) {
       await sleep(NEXT_SCAN_MS)
       const answer = await readReal(portB)
       assert.equal(answer.busy, 0)
-      assert.equal(answer.questions.count, 0)
+      assert.equal(openOf(answer), 0)
       assert.deepEqual((await hub.statusList()).map(({ label, count }) => [label, count]), [['Idle', 2]])
       assert.ok(!hub.log().includes('status '), hub.log())
-      return `hub.log has no status line, so no call was refused. A direct read shows ${JSON.stringify({ questions: answer.questions, busy: answer.busy, failures: answer.failures })}.`
+      return `hub.log has no status line, so no call was refused. A direct read shows ${JSON.stringify({ questions: openOf(answer), busy: answer.busy, failures: answer.failures })}.`
     })
 
     await check(section, 'a real open question moves its tab to Needs You, and answering it moves the tab out', async () => {
       const top = await hub.topRows()
       await send(page, 'ask-owner')
-      await until('the open question', async () => (await readReal(portB)).questions.count === 1, 30000)
+      await until('the open question', async () => openOf(await readReal(portB)) === 1, 30000)
       const askedAt = Date.now()
       await groupIs('status-b', 'needs-you')
       measured.questionToNeedsYouMs = Date.now() - askedAt
@@ -473,7 +476,7 @@ export async function runRealStatusChecks(check: Check) {
       await hub.screenshot(join(EVIDENCE, '21-real-needs-you.png'))
       await page.getByRole('button', { name: 'Yes' }).click()
       await page.getByText('Send', { exact: true }).click()
-      await until('no open question', async () => (await readReal(portB)).questions.count === 0, 15000)
+      await until('no open question', async () => openOf(await readReal(portB)) === 0, 15000)
       await until('no longer Needs You', async () => (await hub.groupOf('status-b')) !== 'needs-you', NEXT_STATUS_MS)
       return `The real status answer had 1 open question, and the tab showed Needs You ${measured.questionToNeedsYouMs} ms later. Its top row stayed in place. Answering it through the card moved the tab to ${await hub.groupOf('status-b')}. Screenshot 21-real-needs-you.png`
     })

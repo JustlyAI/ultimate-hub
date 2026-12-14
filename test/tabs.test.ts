@@ -522,10 +522,12 @@ test('a status answer with absent fields means zero', () => {
     { questions: 2, failures: 3, busy: 4 },
   )
   assert.deepEqual(parseStatus('{"result":{"questions":{},"busy":1}}'), { questions: 0, failures: 0, busy: 1 })
+  // Current Ultimates count open questions in waiting, with no questions field.
+  assert.deepEqual(parseStatus('{"result":{"at":1,"waiting":2,"busy":0,"idle":1,"extensions":[]}}'), { questions: 2, failures: 0, busy: 0 })
 })
 
 test('a status answer that is not the known format is an error, so the last status stays', () => {
-  for (const text of ['', 'not json', '{}', '{"result":null}', '{"result":3}', '{"result":{"busy":"1"}}', '{"result":{"busy":-1}}', '{"result":{"failures":2}}', '{"result":{"questions":{"count":"2"}}}', '{"result":{"questions":3}}', '{"result":{"questions":null}}'])
+  for (const text of ['', 'not json', '{}', '{"result":null}', '{"result":3}', '{"result":{"busy":"1"}}', '{"result":{"busy":-1}}', '{"result":{"failures":2}}', '{"result":{"questions":{"count":"2"}}}', '{"result":{"questions":3}}', '{"result":{"questions":null}}', '{"result":{"waiting":"1"}}', '{"result":{"waiting":-1}}'])
     assert.throws(() => parseStatus(text), `should reject ${text}`)
 })
 
