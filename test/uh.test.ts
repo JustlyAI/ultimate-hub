@@ -46,7 +46,7 @@ const fresh = (): State => ({
   tasks: {},
   board: [],
   history: { 1: [], 5: [said('Done.'), asked] },
-  status: JSON.stringify({ result: { busy: 2, questions: { count: 1 }, failures: [{}, {}, {}] } }),
+  status: JSON.stringify({ result: { busy: 2, waiting: 1, failures: [{}, {}, {}] } }),
   created: [],
   submitted: [],
   dropNextWrite: false,
@@ -280,6 +280,11 @@ test('one port gives one row: a local Ultimate wins it, then the newest sandbox 
 
 test('status gives the three counts', async () => {
   assert.deepEqual(await uh(['status', ROOT]), { ok: true, busy: 2, questions: 1, failures: 3 })
+})
+
+test('status reads questions.count from an older Ultimate', async () => {
+  state.status = JSON.stringify({ result: { busy: 2, questions: { count: 4, first: {} }, failures: [{}, {}, {}] } })
+  assert.deepEqual(await uh(['status', ROOT]), { ok: true, busy: 2, questions: 4, failures: 3 })
 })
 
 test('conversations gives id, title, and busy from the task graph', async () => {
