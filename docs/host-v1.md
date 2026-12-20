@@ -19,10 +19,10 @@ A Host serves HTTPS only on the machine's Tailscale addresses, with the certific
 
 | Field | Type | Rule |
 | --- | --- | --- |
-| `hostId` | string | 26 characters of base32. Random. Made once when the Host is first set up. |
-| `projectId` | string | 26 characters of base32. Random. Made once for each canonical project root on that Host. `(hostId, projectId)` names a tab. |
+| `hostId` | string | 26 characters of Crockford base32 (`0-9` and `A-Z` without `I`, `L`, `O`, `U`). Random. Made once when the Host is first set up. |
+| `projectId` | string | 26 characters of Crockford base32 (`0-9` and `A-Z` without `I`, `L`, `O`, `U`). Random. Made once for each canonical project root on that Host. `(hostId, projectId)` names a tab. |
 | `generation` | string or null | Opaque. Changes when the Ultimate process is replaced (new PID or new start time), and tells neither. A client only compares it for equality. Null when the project is not running. |
-| `deviceId` | string | 26 characters of base32. Made by the Host when the owner approves a device. |
+| `deviceId` | string | 26 characters of Crockford base32 (`0-9` and `A-Z` without `I`, `L`, `O`, `U`). Made by the Host when the owner approves a device. |
 | `conversationId` | integer | Ultimate's conversation ID in that project. |
 | `questionId` | integer | Ultimate's board message ID (`message.id`) of an open question. |
 
@@ -57,7 +57,7 @@ The owner runs `uh-host pair` on the machine. It shows a pairing string, as a QR
 uhpair:1:mac-a.tail1234.ts.net:4780:<hostId>:<code>
 ```
 
-`<code>` is 10 characters of base32. It is good for one use and five minutes. An unknown, used, or expired code answers `expired`.
+`<code>` is 10 characters of Crockford base32 (`0-9` and `A-Z` without `I`, `L`, `O`, `U`). It is good for one use and five minutes. An unknown, used, or expired code answers `expired`.
 
 1. `POST /v1/pair` with [pair-request.json](../test/fixtures/host-v1/pair-request.json). The Host uses the code, reads the caller's tailnet node and user with `tailscale whois`, and answers 202 with [pair-accepted.json](../test/fixtures/host-v1/pair-accepted.json). The client checks that `hostId` is the one in the pairing string.
 2. `uh-host pair` shows the device name, tailnet node and user. The owner approves or denies it there.
