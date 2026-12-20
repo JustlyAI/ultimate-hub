@@ -6,6 +6,7 @@ User-visible changes to Ultimate Hub, in [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Add UH Host and the Android app: an opt-in Host on each machine serves its allowed Ultimates over Tailscale to paired phones, and the app shows the Ultimates of every machine and opens their pages. See docs/android-connectivity.md.
 - Show the Hub logo and a demo video in the README. (#3)
 - Show and control Ultimates in sandboxes; do not use an older Hub with a paused sandbox, or saved tabs can be lost. (#13)
 - Let `uh` use an optional per-instance access token for Ultimates that restrict API requests. (#17)
