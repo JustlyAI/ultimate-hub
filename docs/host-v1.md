@@ -21,7 +21,7 @@ A Host serves HTTPS only on the machine's Tailscale addresses, with the certific
 | --- | --- | --- |
 | `hostId` | string | 26 characters of base32. Random. Made once when the Host is first set up. |
 | `projectId` | string | 26 characters of base32. Random. Made once for each canonical project root on that Host. `(hostId, projectId)` names a tab. |
-| `generation` | string or null | Changes when the Ultimate process is replaced (new PID or new start time). Null when the project is not running. |
+| `generation` | string or null | Opaque. Changes when the Ultimate process is replaced (new PID or new start time), and tells neither. A client only compares it for equality. Null when the project is not running. |
 | `deviceId` | string | 26 characters of base32. Made by the Host when the owner approves a device. |
 | `conversationId` | integer | Ultimate's conversation ID in that project. |
 | `questionId` | integer | Ultimate's board message ID (`message.id`) of an open question. |
@@ -57,7 +57,7 @@ The owner runs `uh-host pair` on the machine. It shows a pairing string, as a QR
 uhpair:1:mac-a.tail1234.ts.net:4780:<hostId>:<code>
 ```
 
-`<code>` is 10 characters of base32. It is good for one use and five minutes.
+`<code>` is 10 characters of base32. It is good for one use and five minutes. An unknown, used, or expired code answers `expired`.
 
 1. `POST /v1/pair` with [pair-request.json](../test/fixtures/host-v1/pair-request.json). The Host uses the code, reads the caller's tailnet node and user with `tailscale whois`, and answers 202 with [pair-accepted.json](../test/fixtures/host-v1/pair-accepted.json). The client checks that `hostId` is the one in the pairing string.
 2. `uh-host pair` shows the device name, tailnet node and user. The owner approves or denies it there.
@@ -80,7 +80,7 @@ Both public keys are EC P-256 in SPKI DER, base64. The `sessionKey` must need us
 
    A `session` signature must use the session key, and an `alerts` signature the alerts key. Answer: [session.json](../test/fixtures/host-v1/session.json).
 
-Send the token as `Authorization: Bearer <token>`. A `session` token lasts 15 minutes and opens every operation below except `/v1/alerts`. An `alerts` token lasts 12 hours and opens only `GET /v1/alerts`.
+Send the token as `Authorization: Bearer <token>`. A `session` token lasts 15 minutes and opens every operation below except `/v1/alerts`. An `alerts` token lasts 12 hours and opens only `GET /v1/alerts`. A token of the other purpose answers `unauthenticated`. A signature by the wrong key answers `denied`, and a used or expired nonce answers `expired`. After revocation, a token answers `unauthenticated` and a new challenge answers `denied`.
 
 On every request the Host checks that the token is live, that the device is approved and not revoked, and that `tailscale whois` names the same tailnet node as at pairing. A failed whois fails closed. On revocation, the Host closes the device's open streams and page connections at once. It checks the tailnet identity of open streams again every three seconds.
 
@@ -101,9 +101,9 @@ On every request the Host checks that the token is live, that the device is appr
 | `projects[].questions` | Open questions: `questionId`, `conversationId`, `at`. Never the text. |
 | `projects[].page` | True when the device may open this project's page. |
 
-`GET /v1/events` is a server-sent event stream. Each `snapshot` event holds a full snapshot. The Host sends one on connect and one on each change. It sends a `: heartbeat` comment every 15 seconds. A client replaces its copy of the Host's inventory with each snapshot. A client that sees a new `boot` drops what it knew about generations.
+`GET /v1/events` is a server-sent event stream. Each `snapshot` event holds a full snapshot. The Host sends one on connect, one on each change, and one at least every 20 seconds, so that `status.observedAt` stays current. It sends a `: heartbeat` comment every 15 seconds. A client replaces its copy of the Host's inventory with each snapshot. A client that sees a new `boot` drops what it knew about generations.
 
-`GET /v1/questions` answers [questions.json](../test/fixtures/host-v1/questions.json). It lists the open questions of every project the device may see. `available` is false for a running project whose questions the Host could not read.
+`GET /v1/questions` answers [questions.json](../test/fixtures/host-v1/questions.json). It lists the open questions of every running project the device may see. `available` is false for a running project whose questions the Host could not read.
 
 ### Status kind
 
@@ -128,13 +128,13 @@ The sections show in this order: Needs You, Failed, Working, Done, Idle, Unknown
 
 The Host checks the generation and the device's `page` capability for the project. It answers [page-session.json](../test/fixtures/host-v1/page-session.json). The client stores `cookie` in that project's own WebView profile, for `origin`, then loads `origin + path`. The Host makes the path. It never takes a URL.
 
-The cookie is bound to the device, the project, and the generation. The Host's page proxy checks it, the device, and the tailnet node on every request. It strips the cookie before it forwards the request to Ultimate, and closes the connections that it carries when any of these checks stops passing.
+The cookie is bound to the device, the project, and the generation. The Host's page proxy checks it, the device, and the tailnet node on every request. It strips the `Cookie`, `Forwarded`, `X-Forwarded-*`, and `Tailscale-*` headers before it forwards the request to Ultimate, keeps `Host`, and closes the connections that it carries when any of these checks stops passing.
 
 A project page that the Host cannot serve answers 403 with a plain **Access unavailable** page.
 
 ## Alerts
 
-`GET /v1/alerts` with an `alerts` token is a server-sent event stream of [alert.json](../test/fixtures/host-v1/alert.json) events: `event: alert` when a question opens or a failure occurs, and `event: resolved` when it closes. The `id` is opaque and the same for the same question on every connection, so a client can drop duplicates. An alert has no project, name, or text.
+`GET /v1/alerts` with an `alerts` token is a server-sent event stream of [alert.json](../test/fixtures/host-v1/alert.json) events: `event: alert` when a question opens or a failure occurs, and `event: resolved`, with the same data, when it closes. On connect the Host sends an `alert` for each open one. The `id` is opaque and the same for the same question on every connection, so a client can drop duplicates. An alert has no project, name, or text.
 
 `GET /v1/alerts/<id>` with a `session` token answers [alert-target.json](../test/fixtures/host-v1/alert-target.json), or `not_found` when the alert is resolved.
 
