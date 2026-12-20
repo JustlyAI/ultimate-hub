@@ -359,9 +359,9 @@ test('read gives working while a task of the conversation runs', async () => {
 
 test('read gives question and the text of the open question', async () => {
   state.board = [
-    { from: 5, to: 'user', reply: true, state: 'answered', at: 2000, text: 'An answered question?' },
-    { from: 5, to: 'user', reply: true, state: 'delivered', at: 3000, text: 'Ship it?' },
-    { from: 1, to: 'user', reply: true, state: 'delivered', at: 4000, text: 'A question of another conversation?' },
+    { id: 30, from: 5, to: 'user', reply: true, state: 'answered', at: 2000, text: 'An answered question?' },
+    { id: 31, from: 5, to: 'user', reply: true, state: 'delivered', at: 3000, text: 'Ship it?' },
+    { id: 32, from: 1, to: 'user', reply: true, state: 'delivered', at: 4000, text: 'A question of another conversation?' },
   ]
   assert.deepEqual(await uh(['read', ROOT, '5']), { ok: true, state: 'question', answer: 'Ship it?' })
 })
@@ -645,7 +645,7 @@ test('wrong arguments give usage, and nothing reaches Ultimate', async () => {
 
 test('the state rule: working, then a question newer than the input, then failed, then idle', () => {
   const idle = { id: 5, title: null, busy: false, inputAt: 1000 }
-  const question = { conversation: 5, at: 2000, text: 'Ship it?' }
+  const question = { id: 340, conversation: 5, at: 2000, text: 'Ship it?' }
   const messages = [{ text: null, error: 'boom' }, { text: 'Before.', error: null }]
   assert.deepEqual(turnOf({ ...idle, busy: true }, [question], messages), { state: 'working', answer: 'Before.' })
   assert.deepEqual(turnOf(idle, [question], messages), { state: 'question', answer: 'Ship it?' })
