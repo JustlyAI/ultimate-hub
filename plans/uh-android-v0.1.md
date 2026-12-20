@@ -4,18 +4,18 @@
 
 ## 1. Release goal
 
-Open one app and see the Ultimates on all enrolled machines, including those inside sandboxes. Start work on the Mac, answer a question on the folded phone, unfold it to compare two projects, and return to the Mac without copying a conversation or starting a second agent.
+Open one app and see the Ultimates that run directly on all enrolled machines. Start work on the Mac, answer a question on the folded phone, unfold it to compare two projects, and return to the Mac without copying a conversation or starting a second agent.
 
 The phone connects to each machine over Tailscale. It does not depend on a primary Mac, a running Electron window, a public endpoint, or a cloud database. A machine must be awake and reachable to use its projects. Loss of one machine must not interrupt any other machine.
 
-**All features below are in v0.1.** The milestones are testable builds, not cuts to release scope. The first build must prove access to a guarded sandbox before the team builds the full UI.
+**Phase 1 (v0.1) covers direct instances only.** Each enrolled Host must own and verify the Ultimate process locally. A Host inside WSL qualifies for processes it owns there. [Phase 2](uh-android-phase-2-sandboxes.md) covers sandbox and SSH-forwarded connections. None of that work blocks v0.1. Existing Mac and CLI behavior stays unchanged.
 
 ### The release demonstration
 
-1. Start an Ultimate on Mac A and a guarded sandbox on Mac B. Leave a third project running under Linux or WSL. Open UH on the phone. No per-project setup is necessary.
+1. Start an Ultimate directly on each of Mac A and Mac B. Leave a third project running under Linux or WSL. Open UH on the phone. No per-project setup is necessary.
 2. Send a prompt from the Mac. On the locked phone, receive a generic alert. Unlock UH and go directly to the waiting question. Answer it once. Verify that the Mac shows the answer and both inboxes clear.
 3. Unfold the phone. Put two projects side by side. Dictate a draft in one and review a file in the other. Fold, change from Wi-Fi to cellular, reopen, and resume the draft.
-4. Put Mac A to sleep. Keep working on Mac B. Restart its sandbox on a different port. Verify the tab, favorite, group and conversation still refer to the same project. Wake Mac A and verify recovery without duplicate rows.
+4. Put Mac A to sleep. Keep working on Mac B. Restart its Ultimate on a different port. Verify the tab, favorite, group and conversation still refer to the same project. Wake Mac A and verify recovery without duplicate rows.
 5. Revoke the phone on each enrolled Host. Verify that it loses access to pages, live streams, terminal sessions and controls, including sessions that were open at revocation. Repeat with tailnet device removal alone.
 
 ## 2. What to build
@@ -30,9 +30,7 @@ Android (Kotlin + Compose + WebView)     Mac (Electron)
              UH Host A    UH Host B    UH Host C
                 macOS        macOS      Linux / WSL
                  │            │            │
-             Ultimate     launcher      Ultimate
-                              │
-                           sandbox
+             Ultimate     Ultimate      Ultimate
 ```
 
 | Component | Responsibility |
@@ -52,8 +50,6 @@ Use a separate test clone, temporary homes, synthetic projects and a scripted mo
 | Fixture | What the proof must establish |
 | --- | --- |
 | Ordinary Ultimate on each of two Macs | Open Ultimate's own Tailscale HTTPS URL in a WebView. Check login admission, its mobile layout, streaming, uploads and cross-project navigation. Repeat with the same local port on both machines. |
-| Ordinary sandbox | Discover the launcher and prove the forwarded destination. Open the complete page without putting a tailnet node or credentials in the guest. |
-| Guarded sandbox with a test security policy equivalent to Maite | Prove status, page load, live events, submit, question answer, file handling and revocation with the guard enabled. A status response alone is not a pass. |
 | Linux or WSL | Verify user, process start, listening socket and connected peer checks on this OS. Test restart and a stale lock. Do not rely on the macOS `lsof` output format. |
 
 For each route, send a prompt, background the app, change networks during streaming, reconnect and verify the final answer once. Also prove that session isolation and device revocation hold. Record the supported route per fixture, any required extension interface and test evidence in `docs/android-connectivity.md` during implementation.
@@ -62,10 +58,10 @@ For each route, send a prompt, background the app, change networks during stream
 
 - Prefer Ultimate's built-in Tailscale extension for direct HTTPS access **only** if the operator's grants, Ultimate's login allowlist and device policy enforce both Host unpairing and tailnet device revocation, including existing streams. A UH pairing does not secure an independently served URL. Test access outside UH as well. Do not independently publish a protected instance just to make it appear in Android.
 - Otherwise use a Host-managed page session. Give each project an isolated HTTPS origin and browser storage context, separate from the Host control origin. Authenticate the device before serving any page. Bind the session to one enrollment, project and live instance. Support assets, uploads, event streams, WebSocket upgrades where used, and relative navigation. Test that cookies, storage and service workers cannot cross projects, including when a port is reused. Different ports alone do not isolate cookies.
-- Preserve Ultimate's origin, navigation, request and extension checks. Use a supported remote origin or an explicitly approved integration with the guard. Do not disguise arbitrary remote traffic as trusted local browser traffic, inject `uh.token` into a page, turn off a check or build a general URL proxy. A token for status does not grant web access.
-- If a route cannot meet those conditions, show **Access unavailable** with a reason. Stop that workstream and specify the required upstream or guard change for review. A guarded fixture that cannot open blocks release. Do not silently omit it.
+- Preserve Ultimate's origin, navigation, request and extension checks. Use a supported remote origin. Do not disguise arbitrary remote traffic as trusted local browser traffic, inject `uh.token` into a page, turn off a check or build a general URL proxy. A token for status does not grant web access.
+- If a route cannot meet those conditions, show **Access unavailable** with a reason. Record the required upstream change for review. Both direct-host fixtures must pass before release.
 
-Ultimate's built-in project list can supply hints. It is not proof of a sandbox, process, identity or permission. Do not assume its browser push subscriptions work in Android WebView.
+Ultimate's built-in project list can supply hints. It is not proof of process ownership, identity or permission. Do not assume its browser push subscriptions work in Android WebView.
 
 ## 4. Enrollment and security
 
@@ -82,14 +78,14 @@ Disable Android backup and device transfer for app data. Encrypt sensitive local
 
 ## 5. Discovery, identity and Host contract
 
-Enroll once per machine. Host discovers existing and newly launched Ultimates from proven local and [sandbox locks](../docs/sandbox.md), not a scan of tailnet ports. Apply [launcher labels](../docs/labels.md) once. Preserve UH's duplicate-lock rules. For a guarded project apply the [token and connection proof](../docs/cli-contract.md#per-instance-access-token) on the owning machine. Never send tokens, restart commands or launcher arguments to Android.
+Enroll once per machine. Host discovers existing and newly launched Ultimates only from local `ultimate.lock` records whose process owns the listening port. Do not scan tailnet ports or publish the full Mac tab list. Apply [project labels](../docs/labels.md) once. If a direct instance requires a status token, apply the [token and connection proof](../docs/cli-contract.md#per-instance-access-token) on the owning machine. Never send tokens, restart commands or process arguments to Android.
 
 - `hostId`: persistent random installation ID, independent of DNS name and IP.
 - `projectId`: persistent opaque ID assigned on the owning Host to the canonical project root. The pair `(hostId, projectId)` identifies a tab. Neither port, display name nor PID is an identity.
-- `generation`: changes on process or launcher replacement. Bind page grants, actions and streams to it. Reject stale actions and resolve a new route before reopening. Do not restore drafts into a different project or replacement conversation store.
+- `generation`: changes on process replacement. Bind page grants, actions and streams to it. Reject stale actions and resolve a new route before reopening. Do not restore drafts into a different project or replacement conversation store.
 - `conversationId` and `questionId`: Ultimate's stable identifiers within the project and its conversation store. Never match a question by text or list position. Confirm these identifiers in the proof build.
 
-An existing `bin/remote-ultimate` tunnel represents a connection, not a second owner. Prefer the origin Host when an explicit mapping proves both entries refer to one project. Never merge by name or port. Without proof, label the connection separately. Pause or Close on that row disconnects the tunnel, **not** the remote Ultimate. A guarded tunnel without a proven forwarder cannot receive a token.
+Apply the same eligibility rule to inventory, synced preferences, questions, alerts, links, sessions and controls. A Mac-only tab must not become remotely accessible through a saved record or a project link. Only approved direct launch profiles and verified paused records qualify when no process is running.
 
 ### Proposed v1 interface
 
@@ -114,7 +110,7 @@ Scan about every two seconds and collect status every five seconds while observe
 
 ### Hub and pages
 
-- Show **Needs You, Failed, Working, Done, Idle, Unknown** in Mac order. Match the reducer's precedence, derived Done and acknowledgement rules. Show the host and a sandbox or tunnel marker. Distinguish offline, paused and starting from agent status.
+- Show **Needs You, Failed, Working, Done, Idle, Unknown** in Mac order. Match the reducer's precedence, derived Done and acknowledgement rules. Show the owning host on each row. Distinguish offline, paused and starting from agent status.
 - Support rename, groups, collapse, favorites, drag reorder, move, search by name, folder, group or host, and a recent-project switcher. Favorites are references, not additional sessions. Include accessible alternatives to drag and swipe.
 - Select a tab to open Ultimate's own page, including conversations, files, tools, extensions and streaming. Route known cross-project links to the correct tab and preserve validated conversation targets. Open unrelated HTTPS links in the system browser. Reject untrusted intent, file and script navigation. Never expose a broad native JavaScript bridge.
 - Keep a WebView only for each visible pane, with a bounded recent cache if measurements justify it. Android may kill a renderer. Restore from the saved project, conversation and anchor after reauthorization. Do not keep one live browser for every tab.
@@ -155,12 +151,12 @@ Draft handoff is opt-in per project. Use an approved, origin-scoped Ultimate int
 
 ## 8. Lifecycle and terminal
 
-Reuse [lifecycle.ts](../src/main/lifecycle.ts) and the [sandbox contract](../docs/sandbox.md). Show controls only for authorized operations and explain why an unavailable operation is disabled. The confirmation names the host, project, environment and effect on active work.
+Reuse the local process rules in [lifecycle.ts](../src/main/lifecycle.ts). Show controls only for authorized operations and explain why an unavailable operation is disabled. The confirmation names the host, project, environment and effect on active work.
 
 - **Start:** choose a Host and a locally approved project or launch profile. The phone cannot supply a path, command, environment, PID or port. A protected project must use its designated launcher, never a generic Ultimate start.
-- **Pause / Play:** record the verified restart method before stopping. Refuse Pause if no safe restart exists. Signal only the proven supervisor or launcher. Play uses the saved method once. Verify the new generation before attaching.
-- **Close:** distinguish stopping the project from disconnecting a tunnel, hiding a pane and ending a shell. Serialize operations per project. Recheck ownership and generation immediately before acting. A timeout is not permission to signal again.
-- **Terminal:** provide a resizable panel with one Host-owned PTY per authorized project session. Label its actual machine and execution environment. Use the approved project working directory. For a sandbox, require an approved guest terminal entry; never substitute a host shell. Do not expose a shell in a tunnel's placeholder folder as the remote terminal. Support hardware keys, Ctrl/Esc/Tab, selection, paste confirmation and resize. Detach on transient loss; resume only for the same authorized device and generation within five minutes. End on explicit close, expiry, revocation or project removal. Never log terminal data.
+- **Pause / Play:** record the verified restart method before stopping. Refuse Pause if no safe restart exists. Signal only the proven supervisor. Play uses the saved method once. Verify the new generation before attaching.
+- **Close:** distinguish stopping the project from hiding a pane or ending a shell. Serialize operations per project. Recheck ownership and generation immediately before acting. A timeout is not permission to signal again.
+- **Terminal:** provide a resizable panel with one Host-owned PTY per authorized project session. Label its actual machine and execution environment. Use the approved project working directory. Support hardware keys, Ctrl/Esc/Tab, selection, paste confirmation and resize. Detach on transient loss; resume only for the same authorized device and generation within five minutes. End on explicit close, expiry, revocation or project removal. Never log terminal data.
 
 ## 9. Build sequence and release checks
 
@@ -168,13 +164,13 @@ Each step must leave a working build. Use the preceding step's proof as the entr
 
 | Step | Deliverable | Exit check |
 | --- | --- | --- |
-| 0. Connectivity | Minimal WebView and Host test harness | Complete §3, including a real guarded test sandbox. Prove the interfaces for question links, handoff, attachments and background alerts. Record decisions and blockers. |
+| 0. Connectivity | Minimal WebView and Host test harness | Complete §3 on directly hosted Ultimates. Prove the interfaces for question links, handoff, attachments and background alerts. Record decisions and blockers. |
 | 1. Single project | Signed development APK, enrollment, unlock, one page and adaptive shell | Send, stream, switch posture and recover without losing a draft. Denied devices cannot read the project. |
 | 2. Fleet | Host services, shared inventory rules, events and multi-host UI | Two Macs and Linux/WSL appear together. One sleeping Host cannot delay another. Same ports and names remain distinct. |
-| 3. Protected projects | Production page routing, sandbox verification and revocation | Repeat the guarded proof with final authentication. Reject stale listeners, wrong owners, unapproved origins and revoked devices. |
+| 3. Secure sessions | Production page routing and revocation | Repeat the direct-host proof with final authentication. Reject stale listeners, wrong owners, unapproved origins and revoked devices. |
 | 4. Continuity | Mac client, groups, favorites, search, draft handoff and split view | Confirm cross-device edits, conflict handling, port changes, two live panes and renderer recovery. |
 | 5. Mobile workflow | Unified inbox, deep links, alerts, dictation and sharing | Answer from the folded phone, reconcile on Mac, test duplicate alerts and permission denial. |
-| 6. Operations | Start, pause, play, close and terminal | Exercise every allowed and refused transition, including tunnel semantics, dropped replies and active revocation. |
+| 6. Operations | Start, pause, play, close and terminal | Exercise every allowed and refused transition, including dropped replies and active revocation. |
 | 7. Release | Private release APK, Host packages, Mac build and operating instructions | Pass the release demonstration and checks below. Install an update with the same signing identity without losing enrollment. |
 
 ### Required evidence
@@ -186,4 +182,4 @@ Each step must leave a working build. Use the preceding step's proof as the entr
 - **Security:** Verify no public or LAN access, expired pairing rejection, device removal, cross-project isolation, denied terminal access, no credential delivery to a replacement listener, no sensitive notifications or logs and no backup leakage. On Host revocation, close active streams within five seconds on a healthy network and deny reopen. On loss of trusted identity, fail closed. Record tailnet removal propagation time separately. Update `SECURITY.md` and document the exact trust boundaries before shipping.
 - **Operations:** Supply reproducible builds, checksums, signing-key custody outside Git, install/update/uninstall instructions for each Host OS, device pairing and lost-phone revocation, and recovery instructions for suspended alerts and offline Hosts. Use only synthetic data in screenshots and reports.
 
-Release v0.1 only after the full demonstration passes. A build that lists projects but cannot safely open the guarded sandbox, restore work or deliver the tested alert workflow is a prototype.
+Release v0.1 when the direct-host demonstration and checks above pass. Verify that users can open projects securely, restore work and receive alerts without a primary Mac.
