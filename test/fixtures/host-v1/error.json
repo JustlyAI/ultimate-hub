@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "stale",
+    "message": "The project restarted."
+  }
+}

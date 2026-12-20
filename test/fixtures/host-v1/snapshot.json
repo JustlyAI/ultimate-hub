@@ -1,0 +1,64 @@
+{
+  "protocol": 1,
+  "hostId": "7KQ2M4XN9B3VZRT6YCPWD8HJLF",
+  "hostName": "mac-a",
+  "boot": "T6YCPWD8HJ",
+  "revision": 42,
+  "fresh": true,
+  "observedAt": 1766246100000,
+  "projects": [
+    {
+      "runtime": "running",
+      "page": true,
+      "projectId": "M3ZQ8RTW2XKN6BVC4JYPD9HLFG",
+      "name": "billing",
+      "folder": "aif-client-billing",
+      "group": "AIF",
+      "generation": "g-41-1766240000",
+      "status": {
+        "questions": 1,
+        "busy": 0,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": 1766245000000,
+        "observedAt": 1766246098000
+      },
+      "questions": [
+        {
+          "questionId": 340,
+          "conversationId": 12,
+          "at": 1766245990000
+        }
+      ]
+    },
+    {
+      "runtime": "running",
+      "page": true,
+      "projectId": "Q9WX4N2MBK7RZT3CVYPJD6HLFG",
+      "name": "ultimate-hub",
+      "folder": "ultimate-hub",
+      "group": null,
+      "generation": "g-77-1766243000",
+      "status": {
+        "questions": 0,
+        "busy": 2,
+        "failures": 1,
+        "lastFailureAt": 1766246000000,
+        "lastFinishedAt": null,
+        "observedAt": 1766246099000
+      },
+      "questions": []
+    },
+    {
+      "projectId": "B4N8ZQ2MXK7RWT3CVYPJD6HLFG",
+      "name": "notes",
+      "folder": "notes",
+      "group": null,
+      "generation": null,
+      "runtime": "stopped",
+      "page": false,
+      "status": null,
+      "questions": []
+    }
+  ]
+}
