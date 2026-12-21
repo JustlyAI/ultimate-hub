@@ -22,4 +22,18 @@ A vulnerability is anything that breaks this model without an action by the user
 - secrets from Ultimate or the machine go into Hub's logs or files;
 - a `uh.token` reaches any process other than the Ultimate it belongs to.
 
+## UH Host
+
+UH Host (`uh-host`) is opt-in. The desktop app and the `uh` CLI still open no port. When the owner runs `uh-host serve`, the machine gets a new trust boundary:
+
+- It listens with HTTPS only on the machine's Tailscale addresses, with the certificate from `tailscale cert`. It opens no LAN or public listener and does not use Funnel.
+- A device gets access only after the owner approves it on the machine with `uh-host pair`. The device keeps its keys in Android Keystore. A session needs a fresh signature, and the session key needs the user's biometric or screen lock.
+- On every request, the Host checks the session, the device, and the caller's tailnet node with `tailscale whois`. A failed check refuses the request. `uh-host revoke` closes the device's open streams and pages at once. The Host checks the tailnet identity of open streams again every three seconds.
+- Only projects that the owner allows with `uh-host allow` are visible. Each one has its own page origin. The page proxy forwards to the proven Ultimate on `127.0.0.1` only, strips cookies and forwarding headers, and adds a secret that the `uh-host` Ultimate extension checks. It never sends `uh.token`, paths, ports of Ultimate, PIDs, or commands to a device.
+- The Host's state is in `~/.uh-host`, readable only by the owner. Owner commands go over a Unix socket in that folder.
+
+An approved device that opens a project page can do what that page can do, including running the agent's tools. Approve only your own devices.
+
+A vulnerability in the Host is, for example: a device that was not approved, or that was revoked, reads the inventory or a page; a page cookie works for another project or after a restart; the Host serves on an address outside the tailnet; or a secret, path, or prompt reaches a device or a log. [docs/android-connectivity.md](docs/android-connectivity.md) has the design.
+
 Out of scope: a hostile process that already runs on the machine, Ultimate's own boundary (see [Ultimate's SECURITY.md](https://github.com/HazAT/ultimate/blob/main/SECURITY.md)), and attacks that need the user to paste a prompt, run a command, or confirm a sheet.

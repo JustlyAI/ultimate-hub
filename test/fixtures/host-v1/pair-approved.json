@@ -1,0 +1,9 @@
+{
+  "state": "approved",
+  "deviceId": "R2D6NQX8ZKMW4TBV3CYPJ9HKFG",
+  "capabilities": [
+    "inventory",
+    "page",
+    "alerts"
+  ]
+}

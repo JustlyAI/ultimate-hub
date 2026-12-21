@@ -1,7 +1,7 @@
 import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, openSync, realpathSync } from 'node:fs'
-import { access, lstat, open, readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { access, lstat, open, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { type IncomingMessage, request as httpRequest } from 'node:http'
 import { connect, type Socket } from 'node:net'
@@ -102,23 +102,14 @@ export function parseListeners(output: string): Listeners {
   return listeners
 }
 
-/** null means that lsof failed, which says nothing about what is running. */
-function readListeners(log: Log): Promise<Listeners | null> {
-  return new Promise((resolve) => {
-    // An absolute path, because an app opened from Finder does not get the shell's PATH.
-    execFile(
-      '/usr/sbin/lsof',
-      ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'],
-      { timeout: LSOF_TIMEOUT_MS },
-      (error, stdout, stderr) => {
-        // lsof exits 1, with nothing on stderr, when no process listens.
-        if (error && (error.code !== 1 || stderr)) {
-          log(`lsof: ${String(error)}`)
-          resolve(null)
-        } else resolve(parseListeners(stdout))
-      },
-    )
-  })
+/** null means that the check failed, which says nothing about what is running. */
+async function readListeners(log: Log): Promise<Listeners | null> {
+  try {
+    return await proof.listeners()
+  } catch (error) {
+    log(`${proof.name}: ${String(error)}`)
+    return null
+  }
 }
 
 const projectsFolder = () => join(homedir(), '.ultimate', 'projects')
@@ -206,11 +197,8 @@ const exists = (path: string) =>
     },
   )
 
-/** The pids that listen on `port`. A failed lsof proves nothing, so it throws. */
-async function listenersOf(port: number): Promise<number[]> {
-  const output = await query(LSOF, ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'])
-  return [...new Set(output.split('\n').filter((line) => line.startsWith('p')).map((line) => Number(line.slice(1))))]
-}
+/** The pids that listen on `port`. A failed check proves nothing, so it throws. */
+const listenersOf = (port: number) => proof.listenersOf(port)
 
 const isOurs = async ({ pid, start }: Proc) => {
   const found = await processOf(pid)
@@ -229,12 +217,11 @@ export async function forwarderProven(lock: SandboxLock): Promise<boolean> {
 }
 
 /**
- * Whether `owner` (with its start time, as our user) holds the server end of this open connection: lsof names the
+ * Whether `owner` (with its start time, as our user) holds the server end of this open connection: the proof names the
  * process at the other end of our own local port, so a listener that took the port since an earlier proof fails it.
  */
 async function holdsSocket(owner: Proc, port: number, socket: Socket): Promise<boolean> {
-  const output = await query(LSOF, ['-nP', '-a', '-p', String(owner.pid), `-iTCP@127.0.0.1:${socket.localPort}`, '-Fn'])
-  return output.split('\n').includes(`n127.0.0.1:${port}->127.0.0.1:${socket.localPort}`) && (await isOurs(owner))
+  return (await proof.holds(owner.pid, port, socket.localPort!)) && (await isOurs(owner))
 }
 
 /**
@@ -351,26 +338,52 @@ export function parseLabels(text: string): Suggestion {
   return { name: labelOf(name, 'name'), group: labelOf(group, 'group') }
 }
 
-/** `fresh` is false when lsof failed. Such a scan cannot prove that a project stopped. */
-export type Scan = { instances: Instance[]; fresh: boolean }
+/**
+ * A local Ultimate that runs as our user, with its pid and start time, which tell it from a later process, and `home`,
+ * the folder of its lock. Sandboxes are not direct.
+ */
+export type Direct = Instance & { pid: number; start: string; home: string }
 
-export function createScanner(log: Log) {
-  let last: Instance[] = []
+async function provenDirect(listeners: Listeners, log: Log): Promise<Direct[]> {
+  const { locks } = await readLocks(log)
+  const found = new Map<string, Direct>()
+  for (const { project, port, pid, file } of provenLocal(locks, listeners)) {
+    const owner = await processOf(pid)
+    if (owner?.uid !== process.getuid!()) continue
+    const suggested = await readLock(labelFileOf(file), parseLabels, log)
+    found.set(project, { root: project, port, pid, start: owner.start, home: dirname(file), ...(suggested && { suggested }) })
+  }
+  return [...found.values()].sort((a, b) => a.root.localeCompare(b.root))
+}
+
+/** `fresh` is false when the process check failed. Such a scan cannot prove that a project stopped. */
+export type Scan<T extends Instance = Instance> = { instances: T[]; fresh: boolean }
+
+function scannerOf<T extends Instance>(log: Log, prove: (listeners: Listeners, log: Log) => Promise<T[]>) {
+  let last: T[] = []
   let failures = 0
-  return async function scan(): Promise<Scan> {
-    const read = await readListeners(log)
-    const fresh = read !== null
-    const listeners = read ?? new Map()
-    if (fresh) failures = 0
-    else {
-      // One failure must not close every loaded page. A list that stays frozen can show the wrong project.
-      failures++
-      if (failures < FAILED_SCANS_BEFORE_EMPTY) return { instances: last, fresh }
-    }
-    last = await provenInstances(listeners, log)
-    return { instances: last, fresh }
+  return async function scan(): Promise<Scan<T>> {
+    const listeners = await readListeners(log)
+    if (listeners)
+      try {
+        last = await prove(listeners, log)
+        failures = 0
+        return { instances: last, fresh: true }
+      } catch (error) {
+        log(`${proof.name}: ${String(error)}`)
+      }
+    // One failure must not close every loaded page. A list that stays frozen can show the wrong project.
+    failures++
+    if (failures < FAILED_SCANS_BEFORE_EMPTY) return { instances: last, fresh: false }
+    last = await prove(new Map(), log)
+    return { instances: last, fresh: false }
   }
 }
+
+export const createScanner = (log: Log) => scannerOf(log, provenInstances)
+
+/** The scan of UH Host, which serves only direct Ultimates. */
+export const createDirectScanner = (log: Log) => scannerOf(log, provenDirect)
 
 function countOf(value: unknown, field: string): number {
   if (value === undefined) return 0
@@ -517,8 +530,8 @@ export async function readStatus(port: number, since?: number, credential?: Cred
 }
 
 export type Conversation = { id: number; title: string | null; busy: boolean; inputAt: number | null }
-/** A message to the user that the user has not answered or dismissed. */
-export type OpenQuestion = { conversation: number; at: number; text: string }
+/** A message to the user that the user has not answered or dismissed. `id` is its board message id, which answers it. */
+export type OpenQuestion = { id: number; conversation: number; at: number; text: string }
 /** `error` is set when the run of this message failed. */
 export type AssistantMessage = { text: string | null; error: string | null }
 export type Live = { conversations: Conversation[]; questions: OpenQuestion[] }
@@ -553,9 +566,9 @@ export function parseOpenQuestions(board: unknown): OpenQuestion[] {
   if (!Array.isArray(messages)) throw new Error('board has no messages')
   return messages
     .filter((message) => message?.to === 'user' && message.reply === true && message.state === 'delivered' && typeof message.from === 'number')
-    .map(({ from, at, text }) => {
+    .map(({ id, from, at, text }) => {
       if (typeof at !== 'number' || typeof text !== 'string') throw new Error('question has no valid time or text')
-      return { conversation: from, at, text }
+      return { id: idOf(id, 'question'), conversation: from, at, text }
     })
 }
 
@@ -741,13 +754,169 @@ async function query(file: string, args: string[], env?: NodeJS.ProcessEnv): Pro
   return stdout
 }
 
-/** null when the process is gone. `lstart` has a resolution of one second, the same that Ultimate uses for its storage lock. */
-async function processOf(pid: number): Promise<{ uid: number; start: string } | null> {
-  const output = (await query(PS, ['-o', 'uid=,lstart=', '-p', String(pid)], { ...process.env, LC_ALL: 'C' })).trim()
-  if (output === '') return null
-  const [uid, ...start] = output.split(/\s+/)
-  return { uid: Number(uid), start: start.join(' ') }
+type ProcessInfo = { uid: number; start: string }
+
+/** What a scan and a token need to know about local processes. Each method throws when its check could not run. */
+type ProcessProof = {
+  name: string
+  /** The TCP ports that each process listens on. */
+  listeners(): Promise<Listeners>
+  listenersOf(port: number): Promise<number[]>
+  portsOf(pid: number): Promise<Set<number>>
+  /** null when the process is gone. `start` tells it from a later process with the same pid. */
+  processOf(pid: number): Promise<ProcessInfo | null>
+  /** Whether `pid` holds the server end of the loopback connection from our `localPort` to `port`. */
+  holds(pid: number, port: number, localPort: number): Promise<boolean>
 }
+
+const macProof: ProcessProof = {
+  name: 'lsof',
+  listeners: () =>
+    new Promise((resolve, reject) => {
+      // An absolute path, because an app opened from Finder does not get the shell's PATH.
+      execFile(LSOF, ['-nP', '-iTCP', '-sTCP:LISTEN', '-Fpn'], { timeout: LSOF_TIMEOUT_MS }, (error, stdout, stderr) => {
+        // lsof exits 1, with nothing on stderr, when no process listens.
+        if (error && (error.code !== 1 || stderr)) reject(error)
+        else resolve(parseListeners(stdout))
+      })
+    }),
+  async listenersOf(port) {
+    const output = await query(LSOF, ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fp'])
+    return [...new Set(output.split('\n').filter((line) => line.startsWith('p')).map((line) => Number(line.slice(1))))]
+  },
+  async portsOf(pid) {
+    return parseListeners(await query(LSOF, ['-nP', '-a', '-p', String(pid), '-iTCP', '-sTCP:LISTEN', '-Fpn'])).get(pid) ?? new Set()
+  },
+  // `lstart` has a resolution of one second, the same that Ultimate uses for its storage lock.
+  async processOf(pid) {
+    const output = (await query(PS, ['-o', 'uid=,lstart=', '-p', String(pid)], { ...process.env, LC_ALL: 'C' })).trim()
+    if (output === '') return null
+    const [uid, ...start] = output.split(/\s+/)
+    return { uid: Number(uid), start: start.join(' ') }
+  },
+  async holds(pid, port, localPort) {
+    const output = await query(LSOF, ['-nP', '-a', '-p', String(pid), `-iTCP@127.0.0.1:${localPort}`, '-Fn'])
+    return output.split('\n').includes(`n127.0.0.1:${port}->127.0.0.1:${localPort}`)
+  },
+}
+
+const TCP_LISTEN = 0x0a
+const TCP_ESTABLISHED = 0x01
+
+export type TcpRow = { local: { address: string; port: number }; remote: { address: string; port: number }; state: number; inode: number }
+
+/** Linux prints each 32-bit word of an address in host order, which is little-endian on every platform that UH Host runs on. */
+function procAddress(hex: string): string {
+  const read = hex.match(/../g)!.map((pair) => parseInt(pair, 16))
+  const bytes = Array.from({ length: read.length / 4 }, (_, at) => read.slice(at * 4, at * 4 + 4).reverse()).flat()
+  if (bytes.length === 4) return bytes.join('.')
+  const groups = Array.from({ length: 8 }, (_, at) => ((bytes[at * 2] << 8) | bytes[at * 2 + 1]).toString(16))
+  if (groups.slice(0, 5).every((group) => group === '0') && groups[5] === 'ffff') return bytes.slice(12).join('.')
+  return groups.join(':')
+}
+
+/** The rows of `/proc/net/tcp` or `/proc/net/tcp6`. An IPv4 address mapped into IPv6 reads as IPv4. */
+export function parseProcNetTcp(text: string): TcpRow[] {
+  return text
+    .split('\n')
+    .slice(1)
+    .map((line) => line.trim().split(/\s+/))
+    .filter((fields) => fields.length >= 10)
+    .map(([, local, remote, state, , , , , , inode]) => {
+      const endpoint = (field: string) => {
+        const [address, port] = field.split(':')
+        return { address: procAddress(address), port: parseInt(port, 16) }
+      }
+      return { local: endpoint(local), remote: endpoint(remote), state: parseInt(state, 16), inode: Number(inode) }
+    })
+}
+
+/** The process's start in clock ticks after boot, field 22 of `/proc/<pid>/stat`. The name in field 2 can hold spaces and parentheses. */
+export function parseProcStart(stat: string): string {
+  const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]
+  if (!/^\d+$/.test(start ?? '')) throw new Error('stat has no start time')
+  return start
+}
+
+/** The effective user id from `/proc/<pid>/status`, the one that `ps -o uid` gives. */
+export function parseProcUid(status: string): number {
+  const uid = /^Uid:\s+\d+\s+(\d+)/m.exec(status)?.[1]
+  if (uid === undefined) throw new Error('status has no uid')
+  return Number(uid)
+}
+
+/** The ports that each process listens on, from the TCP tables and the socket inodes of each process's descriptors. */
+export function procListeners(rows: TcpRow[], sockets: Map<number, number[]>): Listeners {
+  const ports = new Map(rows.filter(({ state }) => state === TCP_LISTEN).map(({ inode, local }) => [inode, local.port]))
+  const listeners: Listeners = new Map()
+  for (const [pid, inodes] of sockets) {
+    const owned = inodes.flatMap((inode) => (ports.has(inode) ? [ports.get(inode)!] : []))
+    if (owned.length) listeners.set(pid, new Set(owned))
+  }
+  return listeners
+}
+
+/** The inode of the server end of the loopback connection from `localPort` to `port`. */
+export function procConnection(rows: TcpRow[], port: number, localPort: number): number | null {
+  const row = rows.find(
+    ({ local, remote, state }) =>
+      state === TCP_ESTABLISHED && local.address === '127.0.0.1' && local.port === port && remote.address === '127.0.0.1' && remote.port === localPort,
+  )
+  return row?.inode ?? null
+}
+
+const missing = (error: NodeJS.ErrnoException) => error.code === 'ENOENT' || error.code === 'ESRCH'
+
+async function procRows(): Promise<TcpRow[]> {
+  const tcp6 = await readFile('/proc/net/tcp6', 'utf8').catch((error) => (missing(error) ? '' : Promise.reject(error)))
+  return [...parseProcNetTcp(await readFile('/proc/net/tcp', 'utf8')), ...parseProcNetTcp(tcp6)]
+}
+
+/** The socket inodes that `pid` holds. Another user's process, or one that ended, holds none that we can see. */
+async function procSockets(pid: number): Promise<number[]> {
+  const folder = `/proc/${pid}/fd`
+  const names = await readdir(folder).catch((error: NodeJS.ErrnoException) => (missing(error) || error.code === 'EACCES' ? [] : Promise.reject(error)))
+  const links = await Promise.all(names.map((name) => readlink(join(folder, name)).catch(() => '')))
+  return links.flatMap((link) => /^socket:\[(\d+)\]$/.exec(link)?.slice(1).map(Number) ?? [])
+}
+
+async function procAllListeners(): Promise<Listeners> {
+  const pids = (await readdir('/proc')).filter((name) => /^\d+$/.test(name)).map(Number)
+  const sockets = new Map(await Promise.all(pids.map(async (pid) => [pid, await procSockets(pid)] as const)))
+  return procListeners(await procRows(), sockets)
+}
+
+/** One boot's id: the start in ticks after boot names a process only within one boot. */
+let bootId: Promise<string> | undefined
+
+const linuxProof: ProcessProof = {
+  name: '/proc',
+  listeners: procAllListeners,
+  async listenersOf(port) {
+    return [...(await procAllListeners())].filter(([, ports]) => ports.has(port)).map(([pid]) => pid)
+  },
+  async portsOf(pid) {
+    return procListeners(await procRows(), new Map([[pid, await procSockets(pid)]])).get(pid) ?? new Set()
+  },
+  async processOf(pid) {
+    try {
+      const [stat, status] = await Promise.all([readFile(`/proc/${pid}/stat`, 'utf8'), readFile(`/proc/${pid}/status`, 'utf8')])
+      bootId ??= readFile('/proc/sys/kernel/random/boot_id', 'utf8').then((text) => text.trim())
+      return { uid: parseProcUid(status), start: `${await bootId} ${parseProcStart(stat)}` }
+    } catch (error) {
+      if (missing(error as NodeJS.ErrnoException)) return null
+      throw new Error(`Hub could not check the process (${String(error)}).`)
+    }
+  },
+  async holds(pid, port, localPort) {
+    const inode = procConnection(await procRows(), port, localPort)
+    return inode !== null && (await procSockets(pid)).includes(inode)
+  },
+}
+
+const proof = process.platform === 'linux' ? linuxProof : macProof
+
+const processOf = (pid: number) => proof.processOf(pid)
 
 async function fdPaths(pid: number, fd: string): Promise<string[]> {
   const output = await query(LSOF, ['-a', '-p', String(pid), '-d', fd, '-Fn'])
@@ -758,8 +927,7 @@ async function fdPaths(pid: number, fd: string): Promise<string[]> {
 class NotProven extends Error {}
 
 async function verifyLocal(lock: Lock): Promise<Supervisor> {
-  const listening = parseListeners(await query(LSOF, ['-nP', '-a', '-p', String(lock.pid), '-iTCP', '-sTCP:LISTEN', '-Fpn']))
-  if (!listening.get(lock.pid)?.has(lock.port)) throw new NotProven('The process in the lock does not own its port.')
+  if (!(await proof.portsOf(lock.pid)).has(lock.port)) throw new NotProven('The process in the lock does not own its port.')
   const found = await processOf(lock.pid)
   if (!found) throw new NotProven('The process in the lock is gone.')
   if (found.uid !== process.getuid!()) throw new NotProven('The process belongs to another user.')

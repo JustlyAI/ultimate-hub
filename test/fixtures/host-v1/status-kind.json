@@ -1,0 +1,128 @@
+{
+  "now": 1030000,
+  "cases": [
+    {
+      "name": "no status",
+      "status": null,
+      "seenAt": 0,
+      "kind": "unknown"
+    },
+    {
+      "name": "status older than 60 seconds",
+      "status": {
+        "questions": 0,
+        "busy": 0,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": null,
+        "observedAt": 960000
+      },
+      "seenAt": 0,
+      "kind": "unknown"
+    },
+    {
+      "name": "status exactly 60 seconds old is fresh",
+      "status": {
+        "questions": 0,
+        "busy": 0,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": null,
+        "observedAt": 970000
+      },
+      "seenAt": 0,
+      "kind": "idle"
+    },
+    {
+      "name": "question beats failure and work",
+      "status": {
+        "questions": 2,
+        "busy": 1,
+        "failures": 0,
+        "lastFailureAt": 990000,
+        "lastFinishedAt": null,
+        "observedAt": 1000000
+      },
+      "seenAt": 0,
+      "kind": "needs-you"
+    },
+    {
+      "name": "unseen failure",
+      "status": {
+        "questions": 0,
+        "busy": 1,
+        "failures": 0,
+        "lastFailureAt": 990000,
+        "lastFinishedAt": null,
+        "observedAt": 1000000
+      },
+      "seenAt": 980000,
+      "kind": "failed"
+    },
+    {
+      "name": "seen failure while working",
+      "status": {
+        "questions": 0,
+        "busy": 1,
+        "failures": 0,
+        "lastFailureAt": 990000,
+        "lastFinishedAt": null,
+        "observedAt": 1000000
+      },
+      "seenAt": 995000,
+      "kind": "working"
+    },
+    {
+      "name": "unseen finish",
+      "status": {
+        "questions": 0,
+        "busy": 0,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": 990000,
+        "observedAt": 1000000
+      },
+      "seenAt": 980000,
+      "kind": "done"
+    },
+    {
+      "name": "seen finish",
+      "status": {
+        "questions": 0,
+        "busy": 0,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": 990000,
+        "observedAt": 1000000
+      },
+      "seenAt": 990000,
+      "kind": "idle"
+    },
+    {
+      "name": "working hides an old finish",
+      "status": {
+        "questions": 0,
+        "busy": 1,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": 990000,
+        "observedAt": 1000000
+      },
+      "seenAt": 0,
+      "kind": "working"
+    },
+    {
+      "name": "idle",
+      "status": {
+        "questions": 0,
+        "busy": 0,
+        "failures": 0,
+        "lastFailureAt": null,
+        "lastFinishedAt": null,
+        "observedAt": 1000000
+      },
+      "seenAt": 0,
+      "kind": "idle"
+    }
+  ]
+}

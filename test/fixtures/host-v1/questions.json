@@ -1,0 +1,22 @@
+{
+  "hostId": "7KQ2M4XN9B3VZRT6YCPWD8HJKF",
+  "revision": 42,
+  "projects": [
+    {
+      "projectId": "M3ZQ8RTW2XKN6BVC4JYPD9HKFG",
+      "available": true,
+      "questions": [
+        {
+          "questionId": 340,
+          "conversationId": 12,
+          "at": 1766245990000
+        }
+      ]
+    },
+    {
+      "projectId": "Q9WX4N2MBK7RZT3CVYPJD6HKFG",
+      "available": true,
+      "questions": []
+    }
+  ]
+}
