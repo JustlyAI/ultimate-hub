@@ -4,4 +4,9 @@ allowBuilds:
   node-pty: true
   electron-winstaller: false
 overrides:
-  minimatch@>=7.0.0 <11.0.1: ^11.0.1
+  minimatch@>=7.0.0 <11.0.10: ^11.0.10
+  # app-builder-lib 26 asks for tar 7 and semver 7.7, which have no fixed versions.
+  # node-gyp 13.2 is the first version made for tar 8.
+  app-builder-lib>semver: ^7.8.6
+  app-builder-lib>tar: ^8.0.2
+  node-gyp@<13.2.0: ^13.2.0
