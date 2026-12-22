@@ -8,7 +8,11 @@ Only the current `main` is supported.
 
 ## Build dependencies
 
-electron-builder 26.18.0 depends on minimatch versions affected by [GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249), a moderate denial-of-service advisory. These dependencies run during the build and are not included in the app. Build only from trusted source and configuration. The dependency update remains open until electron-builder supports a fixed version.
+electron-builder 26.18.0 asks for versions of minimatch, node-gyp, semver, and tar that have known advisories or depend on a version that does. The overrides in `pnpm-workspace.yaml` replace them with fixed versions. Remove an override when electron-builder asks for a fixed version itself.
+
+`pnpm audit` still reports plist 3.1.0 for [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp), a denial of service in its parser for binary property lists. Version 3.1.0 has no such parser, so there is no override.
+
+These packages run during the build and are not included in the app. `pnpm audit --prod` checks the packages that are. Build only from trusted source and configuration.
 
 ## Scope
 
