@@ -1248,6 +1248,13 @@ test('an answer or a failure of an origin that is not the approved one changes n
   assert.deepEqual(mainOf(run(reached, failed(REMOTE, true))), { kind: 'message', root: A, label: 'alpha', lifecycle: 'unreached', error: 'no' })
 })
 
+test('a page that failed waits 30 seconds before an answer opens it again', () => {
+  const failed = run(start(scan(live(A, 1)), approve(A, REMOTE), answered(A, REMOTE)), { type: 'remote-failed', root: A, origin: REMOTE, error: 'no page', page: true })
+  const soon = reduce(failed, answered(A, REMOTE), NOW + 29_999)
+  assert.deepEqual(mainOf(soon), { kind: 'message', root: A, label: 'alpha', lifecycle: 'unreached', error: 'no page' })
+  assert.deepEqual(mainOf(reduce(soon, answered(A, REMOTE), NOW + 30_000)), { kind: 'page', root: A, origin: REMOTE })
+})
+
 test('a tab with an approved origin has no lifecycle actions, so Hub never signals its hidden local Ultimate', () => {
   const state = start(scan(live(A, 1)), approve(A, REMOTE), answered(A, REMOTE))
   for (const action of ['pause', 'close', 'play'] as const) assert.equal(run(state, { type: 'lifecycle', root: A, id: 'op' as OperationId, action }), state)

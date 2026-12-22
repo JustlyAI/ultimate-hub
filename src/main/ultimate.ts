@@ -486,7 +486,7 @@ async function textOf(response: IncomingMessage, limit = Infinity): Promise<stri
   let text = ''
   for await (const chunk of response.setEncoding('utf8')) {
     text += chunk
-    if (text.length > limit) throw new Error('the answer is too long')
+    if (text.length > limit) throw new UltimateError('protocol', 'The answer is too long.', true)
   }
   return text
 }
@@ -555,7 +555,19 @@ export async function readRemoteStatus(origin: string, since?: number): Promise<
     throw new UltimateError('protocol', `${origin} answered ${response.statusCode}`, false, response.statusCode)
   }
   const text = await textOf(response, REMOTE_LIMIT)
-  return parsed('status', () => parseStatus(text))
+  try {
+    return parseStatus(text)
+  } catch {
+    // The parser's message can quote the answer.
+    throw new UltimateError('protocol', `${origin} gave no valid status`, true)
+  }
+}
+
+/** The tab shows this, so it holds no text of the origin: Node's own message can quote names from a certificate. */
+function remoteFailure(origin: string, error: unknown): string {
+  if (error instanceof UltimateError) return error.message
+  const { code, name } = error as NodeJS.ErrnoException
+  return `${origin} did not answer (${typeof code === 'string' ? code : name})`
 }
 
 export type Conversation = { id: number; title: string | null; busy: boolean; inputAt: number | null }
@@ -743,8 +755,7 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
           log(`status ${root}: ${String(error)}`)
           if (!remote) return
           if (error instanceof UltimateError && (error.status === 401 || error.status === 403)) answer({ type: 'remote-refused', root, origin })
-          // Node adds advice for its own command line after a semicolon.
-          else answer({ type: 'remote-failed', root, origin, error: (error instanceof Error ? error.message : String(error)).split(';')[0], page: false })
+          else answer({ type: 'remote-failed', root, origin, error: remoteFailure(origin, error), page: false })
         })
     }
   }

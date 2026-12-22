@@ -121,7 +121,10 @@ export type TabsState = {
 }
 
 /** A page opens only after its origin has answered, so a certificate or a redirect that Hub refuses never loads one. `error` is why it has not. */
-type Remote = { reached: boolean; error: string | null }
+type Remote = { reached: boolean; error: string | null; pageFailedAt: number | null }
+
+// An origin can answer its status while its page never loads, so each answer must not open the page again.
+const PAGE_RETRY_MS = 30000
 
 /** `unreached` is only for a tab with an approved origin. */
 export type RowLifecycle = 'running' | 'stopping' | 'closing' | 'paused' | 'starting' | 'stopped' | 'unreached'
@@ -417,6 +420,12 @@ function markSeen(state: TabsState, root: string, now: number): TabsState {
   }
 }
 
+function withReached({ remotes }: TabsState, root: string, now: number): TabsState['remotes'] {
+  const failedAt = remotes[root]?.pageFailedAt ?? null
+  if (failedAt !== null && now - failedAt < PAGE_RETRY_MS) return remotes
+  return { ...remotes, [root]: { reached: true, error: null, pageFailedAt: null } }
+}
+
 function withStatus(state: TabsState, { root, origin, since, status }: Extract<Command, { type: 'status' }>, now: number): TabsState {
   // A slow answer can come from a port that the project has left, or from an origin that is no longer approved.
   if (originOf(state, root) !== origin) return state
@@ -424,7 +433,7 @@ function withStatus(state: TabsState, { root, origin, since, status }: Extract<C
   // An answer that was asked before the user last selected the tab counts failures that the user has seen.
   const failures = (since ?? 0) < (state.seenAt[root] ?? 0) ? (before?.failures ?? 0) : status.failures
   const finished = before !== undefined && before.busy > 0 && status.busy === 0 && root !== state.selected
-  const remotes = approvedOf(state, root) === null ? state.remotes : { ...state.remotes, [root]: { reached: true, error: null } }
+  const remotes = approvedOf(state, root) === null ? state.remotes : withReached(state, root, now)
   return { ...state, remotes, watched: { ...state.watched, [root]: { ...status, failures, done: finished || before?.done === true, answeredAt: now } } }
 }
 
@@ -498,12 +507,13 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
       return withApproval(state, command)
     case 'remote-refused':
       if (approvedOf(state, command.root) !== command.origin) return state
-      return { ...state, remotes: { ...state.remotes, [command.root]: { reached: true, error: null } } }
+      return { ...state, remotes: withReached(state, command.root, now) }
     case 'remote-failed': {
       const { root, origin, error, page } = command
       // A page that has loaded connects again on its own, so a failed status call does not close it.
       if (approvedOf(state, root) !== origin || (state.remotes[root]?.reached && !page)) return state
-      return { ...state, remotes: { ...state.remotes, [root]: { reached: false, error } } }
+      const pageFailedAt = page ? now : (state.remotes[root]?.pageFailedAt ?? null)
+      return { ...state, remotes: { ...state.remotes, [root]: { reached: false, error, pageFailedAt } } }
     }
     case 'remove':
       // A local Ultimate behind an approved origin returns as a new tab at the next scan.

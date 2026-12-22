@@ -51,7 +51,7 @@ Ultimate can serve itself on your tailnet with its own Tailscale extension, at a
 - The certificate must be valid. Hub makes no exceptions. The other Ultimate decides who may open it, as it does for a browser. Hub sends it no `uh.token`.
 - Hub does not pause, start, or close that Ultimate. While the approval lasts, the tab also does not show or control a local Ultimate of the same project. The terminal panel still opens the folder on this Mac.
 - Approve only an Ultimate that has this project's conversations. Conversations go by number, so a different Ultimate can show another conversation with the same number.
-- **Stop using HTTPS origin** ends the approval, and the tab shows the local Ultimate again.
+- **Stop using HTTPS origin** ends the approval, and the tab shows the local Ultimate again. **Remove from Hub** takes the tab away with its name and approval. If a local Ultimate of the project runs, it returns as a new tab.
 
 ## The `uh` command
 
@@ -72,7 +72,7 @@ Ultimate can serve itself on your tailnet with its own Tailscale extension, at a
 - A tab's shell ends when the tab leaves the list, and every shell ends when you quit the app. The panel's height is not saved. In the shell, `⌘K`, `⌘W`, and `⌘1` to `⌘9` do nothing. If the project folder is missing, the panel does not open, and the error goes to `hub.log` in the app's user data folder.
 - Drafts belong to an origin, which includes the port. A project that returns on a different port, or changes between a local port and an approved origin, does not show its drafts until it gets the old origin back. Use `--port` to keep one port.
 - Hub reads a tab's conversation at each scan, about once a second. A conversation that you open less than a second or two before the port changes can be missed, and the tab then opens the one before it. Hub forgets conversations when you quit it.
-- If an approved origin stops answering, its page stays open and its status goes to Unknown after 60 seconds.
+- If an approved origin stops answering, its page stays open and its status goes to Unknown after 60 seconds. If its page does not load, Hub shows the reason and tries again after 30 seconds.
 - Drafts in Chrome do not move to the app.
 - A link to another Ultimate selects its tab but ignores the path of the link. After a click on Ultimate's project rail, the old tab can show "opening…" for up to 15 seconds.
 - The app finds only projects under `~/.ultimate/projects/`.

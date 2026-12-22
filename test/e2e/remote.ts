@@ -310,6 +310,26 @@ async function originChecks(check: Check) {
       return `status: "${status}", and no request got through. Page: "${page}", with a status answer and no page request. Screenshot remote-3-refused.png`
     })
 
+    await check(section, 'a page that never loads is not opened again at each status answer', async () => {
+      await hub.evaluate(({ app }) => {
+        const holder = globalThis as unknown as { opened: number }
+        holder.opened = 0
+        app.on('web-contents-created', () => holder.opened++)
+      }, null)
+      const before = e.seen.length
+      await approve(hub, 'alpha', e.origin)
+      await until('three more status answers', () => e.seen.length >= before + 3, 3 * NEXT_STATUS_MS)
+      await sleep(1000)
+      const opened = await hub.evaluate(() => (globalThis as unknown as { opened: number }).opened, null)
+      const message = await hub.message()
+      // The approval closes the local page, and the first answer opens the one try.
+      assert.equal(opened, 1)
+      assert.match(message, /ERR_CERT_AUTHORITY_INVALID/)
+      await stopUsing(hub, 'alpha')
+      await urlIs(hub, local(a.port, 51))
+      return `${e.seen.length - before} status answers opened the page once, and the reason stayed: "${message.replaceAll('\n', ' ')}"`
+    })
+
     await check(section, 'the other tab stayed local through all of this', async () => {
       await hub.select('beta')
       await urlIs(hub, local(other.port))

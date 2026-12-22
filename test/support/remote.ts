@@ -15,7 +15,7 @@ export const LOGIN = 'owner@example.com'
 
 export type Remote = {
   origin: string
-  status: { code: number; location?: string; body: object }
+  status: { code: number; location?: string; body: object; raw?: string }
   pageRedirect: string | null
   /** The port of a real Ultimate on this machine that this origin serves, as `tailscale serve` would. */
   serves: number | null
@@ -24,9 +24,9 @@ export type Remote = {
 
 /**
  * `trusted` has a certificate that both clients accept, `node-only` one that only Node accepts, so that the page's own
- * check shows, and `untrusted` a self-signed one that neither accepts.
+ * check shows, `untrusted` a self-signed one that neither accepts, and `misnamed` one of the trusted CA for another name.
  */
-export type Trust = 'trusted' | 'node-only' | 'untrusted'
+export type Trust = 'trusted' | 'node-only' | 'untrusted' | 'misnamed'
 
 /** `folder` gets the certificates. The keys sign only for this run's names, and nothing on the machine trusts them. */
 export async function startRemotes(folder: string, machines: Record<string, Trust>) {
@@ -41,7 +41,7 @@ export async function startRemotes(folder: string, machines: Record<string, Trus
     const [keyFile, certFile] = [file(`${machine}.key`), file(`${machine}.pem`)]
     if (trust === 'untrusted') openssl('req', '-x509', ...key, '-keyout', keyFile, '-out', certFile, '-days', '2', '-subj', `/CN=${dns}`, '-addext', `subjectAltName=DNS:${dns}`)
     else {
-      writeFileSync(file('san.cnf'), `subjectAltName=DNS:${dns}\n`)
+      writeFileSync(file('san.cnf'), `subjectAltName=DNS:${trust === 'misnamed' ? 'text-of-the-origin.example' : dns}\n`)
       openssl('req', ...key, '-keyout', keyFile, '-out', file('leaf.csr'), '-subj', `/CN=${dns}`)
       openssl('x509', '-req', '-in', file('leaf.csr'), '-CA', file('ca.pem'), '-CAkey', file('ca.key'), '-CAcreateserial', '-days', '2', '-extfile', file('san.cnf'), '-out', certFile)
     }
@@ -66,9 +66,9 @@ export async function startRemotes(folder: string, machines: Record<string, Trus
       return void request.pipe(onward)
     }
     if (request.url === '/api/extensions/status/actions/status') {
-      const { code, location, body } = remote.status
+      const { code, location, body, raw } = remote.status
       response.writeHead(code, location ? { location } : {})
-      return response.end(JSON.stringify(body))
+      return response.end(raw ?? JSON.stringify(body))
     }
     if (remote.pageRedirect) {
       response.writeHead(302, { location: remote.pageRedirect })
