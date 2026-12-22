@@ -13,7 +13,7 @@ Android → Tailscale → enrolled UH Host → verified local forwarder → Ulti
 | Fixture | Required proof |
 | --- | --- |
 | Ordinary sandbox | Discover the launcher, verify the forwarded destination and open the complete Ultimate page. Restart on another port and reconnect to the same project. |
-| Guarded sandbox | Use a test policy equivalent to Maite with the guard enabled. Verify status, page load, live events, submit, question answers, file handling and revocation. A status response alone is not a pass. |
+| Guarded sandbox | Use a test policy equivalent to a real guarded sandbox with the guard enabled. Verify status, page load, live events, submit, question answers, file handling and revocation. A status response alone is not a pass. |
 | `bin/remote-ultimate` SSH forward | Verify connection loss and recovery, duplicate handling and disconnect semantics. Confirm the remote Ultimate keeps running when the forward closes. |
 
 For each supported route, change networks during streaming, reconnect and verify the final answer appears once. Test access after revocation, including existing streams. Record versions, route decisions, required guard interfaces and results in `docs/android-connectivity.md` during implementation.

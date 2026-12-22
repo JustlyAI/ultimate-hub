@@ -81,7 +81,7 @@ class RowsTest {
         fun names(query: String) = sections(rows, query).flatMap { it.second }.map { it.project.name }.toSet()
         assertEquals(setOf("billing"), names("bill"))
         assertEquals(setOf("billing"), names("client-billing"))
-        assertEquals(setOf("billing"), names("aif"))
+        assertEquals(setOf("billing"), names("acme"))
         assertEquals(setOf("billing", "ultimate-hub", "notes"), names("MAC-A"))
         assertEquals(emptySet<String>(), names("nothing"))
     }
