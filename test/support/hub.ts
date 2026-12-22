@@ -35,8 +35,8 @@ export class Hub {
     this.userData = userData
   }
 
-  static async launch(home: string, userData: string, env: Record<string, string> = {}): Promise<Hub> {
-    const app = await _electron.launch({ executablePath: APP, args: [`--user-data-dir=${userData}`], env: cleanEnv(home, env) as Record<string, string> })
+  static async launch(home: string, userData: string, env: Record<string, string> = {}, args: string[] = []): Promise<Hub> {
+    const app = await _electron.launch({ executablePath: APP, args: [`--user-data-dir=${userData}`, ...args], env: cleanEnv(home, env) as Record<string, string> })
     const hub = new Hub(app, userData)
     await until('the shell', () => hub.shell().locator('#top').count())
     return hub

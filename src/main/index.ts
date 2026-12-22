@@ -3,14 +3,16 @@ import { join } from 'node:path'
 import { app, BaseWindow, dialog, ipcMain, Menu, screen, webContents, WebContentsView, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import type { MenuChoice, Point, Sheet } from '../shared/menu'
 import {
+  approvedOf,
   initialState,
   mainOf,
-  portOf,
+  pageOriginOf,
   reduce,
   rootAtUrl,
   selectedRoot,
   sidebarOf,
   sidebarWidth,
+  statusTargets,
   type Command,
   type LifecycleAction,
   type SidebarForm,
@@ -182,7 +184,11 @@ else app.whenReady().then(async () => {
     if (root !== null) dispatch({ type: 'select', root })
     return root !== null
   }
-  const pages = createPages(window, onInput, () => terminals.pageHeight(), width, openTab)
+  // A local page that fails opens again at the next scan. An approved origin must answer first, so its tab shows the reason.
+  const onLoadFailed = (root: string, origin: string, error: string) => {
+    if (!window.isDestroyed() && approvedOf(state, root) === origin) dispatch({ type: 'remote-failed', root, origin, error, page: true })
+  }
+  const pages = createPages(window, onInput, () => terminals.pageHeight(), width, openTab, onLoadFailed)
   app.on('will-quit', () => terminals.endAll())
   shell.webContents.on('before-input-event', (event, input) => onInput(event, input, shell.webContents))
 
@@ -195,7 +201,7 @@ else app.whenReady().then(async () => {
 
   /** Closes search, and selects `root` if it is given. Refuses a tab that is no longer live, so no page opens at an old port. */
   function closeSearch(root: string | null): boolean {
-    if (root !== null && portOf(state, root) === null) return false
+    if (root !== null && pageOriginOf(state, root) === null) return false
     const opener = searchOpener
     searchOpener = null
     window.contentView.addChildView(shell, 0)
@@ -333,11 +339,13 @@ else app.whenReady().then(async () => {
     const waiters = waiting
     waiting = []
     try {
+      const seen = pages.shownConversations()
       const result = await scanInstances()
       // The user can close the window while a scan runs.
       if (window.isDestroyed()) return
       dispatch({ type: 'scan', ...result })
-      pollStatus(result.instances, (root) => state.seenAt[root])
+      if (result.fresh) pages.remember(state, seen)
+      pollStatus(statusTargets(state), (root) => state.seenAt[root])
       for (const resolve of waiters) resolve(result)
     } catch (error) {
       log(`scan: ${String(error)}`)

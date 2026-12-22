@@ -245,7 +245,7 @@ export async function runRuleChecks(check: Check) {
       await hub.planMenus([null])
       await hub.topRow('alpha').locator('.row-menu').click()
       await until('the row menu', async () => (await hub.menusShown()).length === 1)
-      assert.deepEqual((await hub.menusShown())[0].items.map(({ label }) => label), ['Rename', 'Close Ultimate…'], 'a live tab offers Close, not Remove')
+      assert.deepEqual((await hub.menusShown())[0].items.map(({ label }) => label), ['Rename', 'Close Ultimate…', 'Use an HTTPS origin…'], 'a live tab offers Close, not Remove')
       await b.stop()
       await until('dim', async () => (await hub.tab('Website'))?.dimmed)
       const folder = projectHome(home, root)

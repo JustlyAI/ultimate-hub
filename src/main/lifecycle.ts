@@ -169,10 +169,11 @@ export function createLifecycle({ state, dispatch, nextScan, ask, log, logFolder
     }
     const { root, ran } = found
     const known = state().saved.tabs.find((tab) => tab.root === root)
-    const ready = portOf(state(), root) !== null || root in state().operations || known?.lifecycle != null
+    const remote = known?.approvedOrigin != null
+    const ready = remote || portOf(state(), root) !== null || root in state().operations || known?.lifecycle != null
     const launcher = ready ? null : await anyLauncher()
     if (!ready && launcher === null) return void ask({ icon: 'warning', title: 'Hub could not find Ultimate on this Mac', text: NO_LAUNCHER, path: root, action: null })
-    if (!ran && !(await ask({ icon: 'play', title: 'No Ultimate in this folder', text: START_NEW, path: root, action: 'Start Ultimate' }))) return
+    if (!ran && !remote && !(await ask({ icon: 'play', title: 'No Ultimate in this folder', text: START_NEW, path: root, action: 'Start Ultimate' }))) return
     if (!dispatch({ type: 'add', root, launcher }))
       return void ask({ icon: 'warning', title: `Hub could not add ${labelOf(root)}`, text: 'Hub could not save tabs.json, so it did not start the server.', path: root, action: null })
     log(`add ${root}`)

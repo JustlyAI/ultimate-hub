@@ -4,9 +4,10 @@ import { closeSync, constants, existsSync, openSync, realpathSync } from 'node:f
 import { access, lstat, open, readdir, readFile, readlink, realpath, stat } from 'node:fs/promises'
 import { homedir, userInfo } from 'node:os'
 import { type IncomingMessage, request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { connect, type Socket } from 'node:net'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { type Command, type Instance, type InstanceStatus, type Launcher, type Suggestion, isCommand } from '../shared/tabs.ts'
+import { type Command, type Instance, type InstanceStatus, type Launcher, type StatusTarget, type Suggestion, isCommand, localOrigin } from '../shared/tabs.ts'
 
 // All knowledge of Ultimate's files lives here, because their format can change without notice.
 
@@ -423,9 +424,6 @@ export class UltimateError extends Error {
   }
 }
 
-// Ultimate admits a request without a proxy header only on a loopback address.
-const originOf = (port: number) => `http://127.0.0.1:${port}`
-
 /**
  * The instance's access token for `uh`, and `proves`, which must accept the open socket before the token goes on it.
  * Every request opens its own connection, so a listener that took the port after one proof never gets the token.
@@ -484,9 +482,12 @@ async function request(
   })
 }
 
-async function textOf(response: IncomingMessage): Promise<string> {
+async function textOf(response: IncomingMessage, limit = Infinity): Promise<string> {
   let text = ''
-  for await (const chunk of response.setEncoding('utf8')) text += chunk
+  for await (const chunk of response.setEncoding('utf8')) {
+    text += chunk
+    if (text.length > limit) throw new Error('the answer is too long')
+  }
   return text
 }
 
@@ -497,7 +498,7 @@ async function call(port: number, path: string, { body, origin, timeout = API_TI
     response = await request(port, path, {
       method: body ? 'POST' : 'GET',
       // Ultimate refuses an action with no Origin, and its status README tells dashboards to send their instance's own.
-      headers: origin ? { Origin: originOf(port) } : {},
+      headers: origin ? { Origin: localOrigin(port) } : {},
       body: body && JSON.stringify(body),
       signal: AbortSignal.timeout(timeout),
       credential,
@@ -523,9 +524,37 @@ function parsed<T>(what: string, parse: () => T): T {
   }
 }
 
+const STATUS_PATH = '/api/extensions/status/actions/status'
+
 export async function readStatus(port: number, since?: number, credential?: Credential): Promise<InstanceStatus> {
-  const path = '/api/extensions/status/actions/status'
-  const text = await call(port, path, { body: { args: since === undefined ? {} : { since } }, origin: true, credential })
+  const text = await call(port, STATUS_PATH, { body: { args: since === undefined ? {} : { since } }, origin: true, credential })
+  return parsed('status', () => parseStatus(text))
+}
+
+const REMOTE_LIMIT = 1024 * 1024
+
+/**
+ * The status of the Ultimate at an origin that the user approved, the one call that leaves this machine. It takes no
+ * credential, so no `uh.token` can go with it. Node follows no redirect, and any answer but 200 is a failure.
+ */
+export async function readRemoteStatus(origin: string, since?: number): Promise<InstanceStatus> {
+  const response = await new Promise<IncomingMessage>((done, fail) => {
+    const sent = httpsRequest(`${origin}${STATUS_PATH}`, {
+      method: 'POST',
+      agent: false,
+      // Set here because NODE_TLS_REJECT_UNAUTHORIZED in Hub's environment could otherwise turn validation off.
+      rejectUnauthorized: true,
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+    }, done)
+    sent.on('error', fail)
+    sent.end(JSON.stringify({ args: since === undefined ? {} : { since } }))
+  })
+  if (response.statusCode !== 200) {
+    response.destroy()
+    throw new UltimateError('protocol', `${origin} answered ${response.statusCode}`, false, response.statusCode)
+  }
+  const text = await textOf(response, REMOTE_LIMIT)
   return parsed('status', () => parseStatus(text))
 }
 
@@ -690,22 +719,32 @@ export async function submit(port: number, conversation: number, prompt: string,
 }
 
 /** Asks each instance on its own clock, and never waits, so that a slow Ultimate cannot hold a scan. */
-export function createStatusPoller(log: Log, answer: (command: Extract<Command, { type: 'status' }>) => void) {
-  const asked = new Map<string, { port: number; at: number }>()
-  return function poll(instances: Instance[], sinceOf: (root: string) => number | undefined) {
+export function createStatusPoller(log: Log, answer: (command: Extract<Command, { type: 'status' | 'remote-refused' | 'remote-failed' }>) => void) {
+  const asked = new Map<string, { origin: string; at: number }>()
+  return function poll(targets: StatusTarget[], sinceOf: (root: string) => number | undefined) {
     const now = performance.now()
-    const running = new Set(instances.map(({ root }) => root))
+    const running = new Set(targets.map(({ root }) => root))
     for (const root of asked.keys()) if (!running.has(root)) asked.delete(root)
-    for (const { root, port } of instances) {
+    for (const target of targets) {
+      const { root } = target
+      const remote = 'approvedOrigin' in target
+      const origin = remote ? target.approvedOrigin : localOrigin(target.port)
       const last = asked.get(root)
-      if (last?.port === port && now - last.at < STATUS_INTERVAL_MS) continue
-      asked.set(root, { port, at: now })
+      if (last?.origin === origin && now - last.at < STATUS_INTERVAL_MS) continue
+      asked.set(root, { origin, at: now })
       const since = sinceOf(root)
-      // A guarded instance answers only with its token, proven on each connection as for `uh`.
-      readUhToken(root, port, log)
-        .then((credential) => readStatus(port, since, credential))
-        .then((status) => answer({ type: 'status', root, port, since, status }))
-        .catch((error) => log(`status ${root}: ${String(error)}`))
+      const read = remote
+        ? readRemoteStatus(origin, since)
+        : // A guarded instance answers only with its token, proven on each connection as for `uh`.
+          readUhToken(root, target.port, log).then((credential) => readStatus(target.port, since, credential))
+      read
+        .then((status) => answer({ type: 'status', root, origin, since, status }))
+        .catch((error) => {
+          log(`status ${root}: ${String(error)}`)
+          if (!remote) return
+          if (error instanceof UltimateError && (error.status === 401 || error.status === 403)) answer({ type: 'remote-refused', root, origin })
+          else answer({ type: 'remote-failed', root, origin, error: error instanceof Error ? error.message : String(error), page: false })
+        })
     }
   }
 }

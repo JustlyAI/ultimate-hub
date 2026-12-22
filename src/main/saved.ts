@@ -1,6 +1,6 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import { isCommand, type Lifecycle, type Saved, type SavedTab, type SidebarForm, type UserGroup, ZOOM_STEPS } from '../shared/tabs.ts'
+import { isCommand, type Lifecycle, type Saved, type SavedTab, type SidebarForm, tailnetOrigin, type UserGroup, ZOOM_STEPS } from '../shared/tabs.ts'
 
 function parseGroup(value: unknown): UserGroup {
   const { id, name, collapsed } = value as UserGroup
@@ -21,13 +21,13 @@ function parseLifecycle(value: unknown): Lifecycle | null {
 }
 
 function parseTab(value: unknown, groups: ReadonlySet<string>): SavedTab {
-  const { root, name, groupId, lifecycle, favorite } = value as SavedTab
+  const { root, name, groupId, lifecycle, favorite, approvedOrigin } = value as SavedTab
   if (typeof root !== 'string' || (name !== null && typeof name !== 'string') || (groupId !== null && typeof groupId !== 'string'))
     throw new Error(`bad saved tab: ${JSON.stringify(value)}`)
-  return { root, name, groupId: groupId !== null && groups.has(groupId) ? groupId : null, lifecycle: parseLifecycle(lifecycle), favorite: favorite === true }
+  return { root, name, groupId: groupId !== null && groups.has(groupId) ? groupId : null, lifecycle: parseLifecycle(lifecycle), favorite: favorite === true, approvedOrigin: tailnetOrigin(approvedOrigin) }
 }
 
-// A bad zoom, sidebar, or favorite value must not cost the user their names and groups, so each reads as its default.
+// A bad zoom, sidebar, favorite, or approved origin value must not cost the user their names and groups, so each reads as its default.
 const parseZoom = (value: unknown) =>
   typeof value === 'number' && value >= ZOOM_STEPS[0] && value <= ZOOM_STEPS.at(-1)! ? value : 1
 

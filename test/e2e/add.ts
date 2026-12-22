@@ -126,7 +126,7 @@ export async function runAddChecks(check: Check) {
       await settled(home, earlier, page)
       assert.ok((await page.locator('body').innerText()).includes('earlier'), 'the page shows the project')
       const tab = hub.saved().tabs.find((saved) => saved.root === earlier)
-      assert.deepEqual(tab, { root: earlier, name: null, groupId: null, lifecycle: null })
+      assert.deepEqual(tab, { root: earlier, name: null, groupId: null, lifecycle: null, favorite: false, approvedOrigin: null })
       await hub.screenshot(join(EVIDENCE, 'add-2-started.png'))
       return `chose ${clients}. Hub skipped amber, where Ultimate never ran, and found ${earlier}, spawned ${NODE} ${ENTRY} ${earlier} --no-open as pid ${added.pid}, and the selected page is on ${added.port}. Screenshot add-2-started.png`
     })

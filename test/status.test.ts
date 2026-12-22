@@ -24,7 +24,7 @@ test('a project that stops and returns on the same port is asked again at once',
   const poll = createStatusPoller(
     (line) => assert.fail(line),
     (command) => {
-      answers.push(command.status.busy)
+      if (command.type === 'status') answers.push(command.status.busy)
       answered()
     },
   )
