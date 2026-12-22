@@ -50,8 +50,9 @@ test('a certificate that does not verify, or is for another name, gets no reques
   assert.equal(misnamed.seen.length, 0)
 })
 
+const logged: string[] = []
 const ask = (origin: string) =>
-  new Promise<Command>((done) => createStatusPoller(() => {}, done)([{ root: '/p/alpha', approvedOrigin: origin }], () => undefined))
+  new Promise<Command>((done) => createStatusPoller((line) => logged.push(line), done)([{ root: '/p/alpha', approvedOrigin: origin }], () => undefined))
 
 test("a failure shows Hub's own words, never text of the origin, from its answer or its certificate", async () => {
   const errorOf = async (origin: string) => {
@@ -64,6 +65,7 @@ test("a failure shows Hub's own words, never text of the origin, from its answer
   const { origin } = remotes.at('misnamed')
   assert.equal(await errorOf(origin), `${origin} did not answer (ERR_TLS_CERT_ALTNAME_INVALID)`)
   assert.equal(await errorOf(bad.origin), `${bad.origin} did not answer (DEPTH_ZERO_SELF_SIGNED_CERT)`)
+  assert.ok(logged.length >= 3 && !/text.of.the.origin/.test(logged.join()), logged.join())
 })
 
 test('the poll tells an answer, a refusal by the receiver, and a failure apart', async () => {

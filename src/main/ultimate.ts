@@ -563,7 +563,7 @@ export async function readRemoteStatus(origin: string, since?: number): Promise<
   }
 }
 
-/** The tab shows this, so it holds no text of the origin: Node's own message can quote names from a certificate. */
+/** The tab and the log show this, so it holds no text of the origin: Node's own message can quote names from a certificate. */
 function remoteFailure(origin: string, error: unknown): string {
   if (error instanceof UltimateError) return error.message
   const { code, name } = error as NodeJS.ErrnoException
@@ -752,7 +752,7 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
       read
         .then((status) => answer({ type: 'status', root, origin, since, status }))
         .catch((error) => {
-          log(`status ${root}: ${String(error)}`)
+          log(`status ${root}: ${remote ? remoteFailure(origin, error) : String(error)}`)
           if (!remote) return
           if (error instanceof UltimateError && (error.status === 401 || error.status === 403)) answer({ type: 'remote-refused', root, origin })
           else answer({ type: 'remote-failed', root, origin, error: remoteFailure(origin, error), page: false })
