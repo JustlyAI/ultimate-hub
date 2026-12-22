@@ -408,7 +408,8 @@ async function runRealChecks(check: Check, started: { pid: number; root: string 
       const signals = (await hub.processCalls()).signals.length
       await hub.planSheets(['cancel'])
       await chooseClose(hub, 'Alpha Renamed')
-      const cancel = (await sheetsAfter(hub, sheets)).at(-1)!
+      // The dialog's close event, which records the answer, comes after the sheet shows.
+      const cancel = await until('the answer', async () => (await sheetsAfter(hub, sheets)).find((sheet, at) => at >= sheets && sheet.answer !== ''))
       assert.deepEqual(cancel, { title: 'Close Alpha Renamed?', text: CLOSE_WARNING, path: rootA, buttons: ['Cancel', 'Close Ultimate'], focused: 'sheet-cancel', answer: 'cancel' })
       await sleep(1000)
       assert.equal((await hub.processCalls()).signals.length, signals)

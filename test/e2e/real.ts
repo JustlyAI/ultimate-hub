@@ -40,7 +40,8 @@ function coreOf(pid: number): number {
   return Number(row.trim().split(/\s+/)[0])
 }
 
-const titleHasRoot = async (page: Page, root: string) => (await page.title()).startsWith(root)
+/** Ultimate puts a dot before its title while the shown conversation is busy. */
+const titleHasRoot = async (page: Page, root: string) => (await page.title()).replace(/^● /, '').startsWith(root)
 
 export async function showProject(hub: Hub, label: string, root: string): Promise<Page> {
   await hub.select(label)
