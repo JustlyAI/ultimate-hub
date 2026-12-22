@@ -28,7 +28,7 @@ test('an approved origin gives its status, and the call carries its own Origin a
   const { method, headers } = good.seen.at(-1)!
   assert.equal(method, 'POST')
   assert.equal(headers.origin, good.origin)
-  assert.deepEqual(Object.keys(headers).sort(), ['connection', 'content-type', 'host', 'origin', 'transfer-encoding'])
+  assert.deepEqual(Object.keys(headers).sort(), ['connection', 'content-length', 'content-type', 'host', 'origin'])
 })
 
 test('a status call follows no redirect', async () => {

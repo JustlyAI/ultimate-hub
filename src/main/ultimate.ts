@@ -743,7 +743,8 @@ export function createStatusPoller(log: Log, answer: (command: Extract<Command, 
           log(`status ${root}: ${String(error)}`)
           if (!remote) return
           if (error instanceof UltimateError && (error.status === 401 || error.status === 403)) answer({ type: 'remote-refused', root, origin })
-          else answer({ type: 'remote-failed', root, origin, error: error instanceof Error ? error.message : String(error), page: false })
+          // Node adds advice for its own command line after a semicolon.
+          else answer({ type: 'remote-failed', root, origin, error: (error instanceof Error ? error.message : String(error)).split(';')[0], page: false })
         })
     }
   }

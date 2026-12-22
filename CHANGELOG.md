@@ -6,6 +6,7 @@ User-visible changes to Ultimate Hub, in [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Show an Ultimate on your tailnet in a project's tab: **Use an HTTPS origin…** in the tab's menu approves one origin for that project, for its status and its page. An older Hub keeps the tab but drops the approval when it saves. (#NN)
 - Add UH Host and the Android app: an opt-in Host on each machine serves its allowed Ultimates over Tailscale to paired phones, and the app shows the Ultimates of every machine and opens their pages. See docs/android-connectivity.md. (#31)
 - Show the Hub logo and a demo video in the README. (#3)
 - Show and control Ultimates in sandboxes; do not use an older Hub with a paused sandbox, or saved tabs can be lost. (#13)
@@ -23,6 +24,7 @@ User-visible changes to Ultimate Hub, in [Keep a Changelog](https://keepachangel
 
 ### Fixed
 
+- Open the conversation that a tab last showed when its project returns on a different port or its page is replaced. (#NN)
 - Show open questions again under Needs You, on the rail and in `uh status` for current Ultimates, which report them as `waiting`. Older Ultimates still work. (#28)
 - `uh read` and `uh wait` work with Ultimate's batched event subscriptions, while still supporting older installs. (#15)
 - Restore the README's known limits and independence note. (#1)

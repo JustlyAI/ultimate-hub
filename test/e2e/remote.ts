@@ -36,6 +36,8 @@ async function approve(hub: Hub, label: string, origin: string) {
 async function stopUsing(hub: Hub, label: string) {
   await hub.planMenus(['Stop using HTTPS origin'])
   await hub.topRow(label).locator('.row-menu').click()
+  // The row can wait for a double-click to pass before it redraws, and its menu belongs to the row on screen.
+  await until('the row of a local tab', async () => (await hub.topRow(label).locator('.port').count()) === 1, 3000)
 }
 
 const pageHits = (remote: Remote) => remote.seen.filter(({ method }) => method === 'GET').length
@@ -80,7 +82,8 @@ async function conversationChecks(check: Check) {
       await until('a page of another process', () =>
         hub.evaluate(({ BaseWindow }, pid) => {
           const views = BaseWindow.getAllWindows()[0].contentView.children as Electron.WebContentsView[]
-          return views.some((view) => view.webContents.getURL().includes('conversation=43') && view.webContents.getOSProcessId() !== pid)
+          // A dead renderer has the pid 0.
+          return views.some((view) => view.getVisible() && view.webContents.getURL().includes('conversation=43') && ![0, pid].includes(view.webContents.getOSProcessId()))
         }, pid), NEXT_SCAN_MS)
       return `after a stop and a start, and after its renderer ${pid} was killed, the page came back at ${await shownUrl(hub)}`
     })
@@ -373,7 +376,10 @@ else {
     await check(section, 'a real Ultimate on a new port shows the same conversation, with its messages', async () => {
       const created = await first.evaluate(async () => (await (await fetch('/api/conversations', { method: 'POST', body: '{"title":"kept"}' })).json()).id as number)
       await first.goto(`http://127.0.0.1:${nearPort}/?conversation=${created}`)
-      await composer(`http://127.0.0.1:${nearPort}`)
+      await until('its composer alone', async () => {
+        const shown = await (await hub.shownPage()).locator('#composer-input').evaluateAll((all) => all.map((element) => (element as HTMLElement).dataset.conversation))
+        return shown.length === 1 && shown[0] === String(created)
+      }, 60000)
       await send(await hub.shownPage(), 'remember-this-line')
       await until('the answer', async () => (await (await hub.shownPage()).locator('body').innerText()).includes('Done.'), 60000)
       await sleep(2500)

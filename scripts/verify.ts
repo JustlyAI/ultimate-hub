@@ -1,4 +1,4 @@
-// Drives the real packaged app. Run with Node 26: node scripts/verify.ts [rules] [groups] [real] [scale] [launch] [zoom] [search] [terminal] [lifecycle] [sandbox] [window] [sidebar] [add]
+// Drives the real packaged app. Run with Node 26: node scripts/verify.ts [rules] [groups] [real] [scale] [launch] [zoom] [search] [terminal] [lifecycle] [sandbox] [window] [sidebar] [add] [remote]
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
@@ -11,6 +11,7 @@ import { runSandboxChecks } from '../test/e2e/sandbox.ts'
 import { runAddChecks } from '../test/e2e/add.ts'
 import { runGroupChecks } from '../test/e2e/groups.ts'
 import { runRuleChecks } from '../test/e2e/rules.ts'
+import { runRemoteChecks } from '../test/e2e/remote.ts'
 import { runScaleChecks, runScaleStatusCheck } from '../test/e2e/scale.ts'
 import { runSearchChecks } from '../test/e2e/search.ts'
 import { runSidebarChecks } from '../test/e2e/sidebar.ts'
@@ -60,6 +61,7 @@ try {
   if (wants('lifecycle')) await runLifecycleChecks(report.check)
   if (wants('sandbox')) await runSandboxChecks(report.check)
   if (wants('add')) await runAddChecks(report.check)
+  if (wants('remote')) await runRemoteChecks(report.check)
 } finally {
   await report.check('safety', 'the Ultimate clone stays unmodified', () => {
     const status = execFileSync('git', ['status', '--porcelain'], { cwd: CLONE, encoding: 'utf8' })
