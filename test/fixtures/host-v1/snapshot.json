@@ -12,8 +12,8 @@
       "page": true,
       "projectId": "M3ZQ8RTW2XKN6BVC4JYPD9HKFG",
       "name": "billing",
-      "folder": "aif-client-billing",
-      "group": "AIF",
+      "folder": "client-billing",
+      "group": "Acme",
       "generation": "g-41-1766240000",
       "status": {
         "questions": 1,
