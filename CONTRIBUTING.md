@@ -28,7 +28,7 @@ pnpm --dir ~/dev/ultimate-test-clone install --frozen-lockfile
 pnpm -s verify
 ```
 
-Set `ULTIMATE_CLONE` to use a different test-clone path. The verification scripts create temporary homes and app data folders and use a scripted model. They need no model API key. The `real` checks can overwrite non-text clipboard contents.
+Set `ULTIMATE_CLONE` to use a different test-clone path. The verification scripts create temporary homes and app data folders and use a scripted model. They need no model API key. The `real` checks can overwrite non-text clipboard contents. The app under test takes the keyboard and the front window, so `verify` stops at the first keyboard or mouse input, when the screen locks, or when it cannot read the Mac's idle time, and exits with 3. Start it when you can leave the Mac alone, and run it again after a stop.
 
 `test/uh.test.ts` uses macOS `lsof`, so it fails on Linux.
 
