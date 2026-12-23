@@ -18,7 +18,8 @@ import { runTerminalChecks } from '../test/e2e/terminal.ts'
 import { runRealStatusChecks, runStubStatusChecks } from '../test/e2e/status.ts'
 import { runWindowChecks } from '../test/e2e/window.ts'
 import { runZoomChecks } from '../test/e2e/zoom.ts'
-import { cleanUp, CLONE, namesThisRun, stillRunning } from '../test/support/fixtures.ts'
+import { cleanUp, CLONE, namesThisRun, processTree, stillRunning } from '../test/support/fixtures.ts'
+import { watchInput } from '../test/support/guard.ts'
 import { createReport, EVIDENCE } from '../test/support/report.ts'
 
 const modified = (path: string) => (existsSync(path) ? statSync(path).mtimeMs : null)
@@ -34,6 +35,25 @@ const chosen = process.argv.slice(2)
 const wants = (section: string) => chosen.length === 0 || chosen.includes(section)
 
 mkdirSync(EVIDENCE, { recursive: true })
+
+/**
+ * The app under test takes the keyboard and the front window, so the run ends at the first keyboard or mouse input, or
+ * when the screen locks. It kills each process of this run, also those that left its tree, and exits with 3.
+ */
+const guard = watchInput((reason) => {
+  console.log(`\nstopped: ${reason}. This run does not count. Run it again when nobody uses the Mac.`)
+  const ps = execFileSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+  const named = ps.split('\n').filter(namesThisRun).map((line) => Number(line.trim().split(/\s+/)[0]))
+  for (const pid of new Set([...processTree(process.pid), ...named]))
+    if (pid !== process.pid)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // It ended on its own.
+      }
+  void cleanUp().finally(() => process.exit(3))
+})
+await guard.started
 const report = createReport()
 const homeBefore = homeState()
 
@@ -82,5 +102,6 @@ try {
   writeFileSync(join(EVIDENCE, 'results.json'), JSON.stringify(report.results, null, 2))
   writeFileSync(join(EVIDENCE, 'results.md'), report.table())
   console.log(`\n${report.table()}`)
+  guard.end()
   process.exitCode = report.results.some(({ status }) => status === 'fail') ? 1 : 0
 }
