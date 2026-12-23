@@ -44,8 +44,9 @@ const guard = watchInput((reason) => {
   console.log(`\nstopped: ${reason}. This run does not count. Run it again when nobody uses the Mac.`)
   const ps = execFileSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
   const named = ps.split('\n').filter(namesThisRun).map((line) => Number(line.trim().split(/\s+/)[0]))
+  // 0 and -1 would mean a whole process group or every process of this user.
   for (const pid of new Set([...processTree(process.pid), ...named]))
-    if (pid !== process.pid)
+    if (Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid)
       try {
         process.kill(pid, 'SIGKILL')
       } catch {

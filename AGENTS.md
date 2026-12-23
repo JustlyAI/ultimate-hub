@@ -20,7 +20,7 @@ The Android app builds from `android/` with `./gradlew assembleDebug lintDebug t
 
 `pnpm dist` compiles `node-pty` for Electron, so it needs the Xcode Command Line Tools.
 
-`verify` needs a clone of Ultimate at `~/dev/ultimate-test-clone`, or set `ULTIMATE_CLONE`. Its `real` section can overwrite non-text clipboard contents. The packaged app takes the keyboard, so `verify` stops, kills what it started, and exits with 3 at the first keyboard or mouse input or when the screen locks. Such a run does not count.
+`verify` needs a clone of Ultimate at `~/dev/ultimate-test-clone`, or set `ULTIMATE_CLONE`. Its `real` section can overwrite non-text clipboard contents. The packaged app takes the keyboard, so `verify` stops, kills what it started, and exits with 3 at the first keyboard or mouse input, when the screen locks, or when it cannot read the Mac's idle time. Such a run does not count.
 
 ## Code map
 

@@ -30,9 +30,9 @@ const ioreg = (args: string[]) =>
   )
 
 export async function readMac(now = Date.now): Promise<Reading> {
-  const at = now()
   const [hid, root] = await Promise.all([ioreg(['-c', 'IOHIDSystem', '-d', '4']), ioreg(['-n', 'Root', '-d1'])])
-  return { idleMs: idleOf(hid), locked: lockedOf(root), at }
+  // Timed after the reads, so that a slow start of ioreg does not count as time without input.
+  return { idleMs: idleOf(hid), locked: lockedOf(root), at: now() }
 }
 
 /**
