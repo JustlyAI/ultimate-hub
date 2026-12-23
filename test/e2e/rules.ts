@@ -245,7 +245,7 @@ export async function runRuleChecks(check: Check) {
       await hub.planMenus([null])
       await hub.topRow('alpha').locator('.row-menu').click()
       await until('the row menu', async () => (await hub.menusShown()).length === 1)
-      assert.deepEqual((await hub.menusShown())[0].items.map(({ label }) => label), ['Rename', 'Close Ultimate…'], 'a live tab offers Close, not Remove')
+      assert.deepEqual((await hub.menusShown())[0].items.map(({ label }) => label), ['Rename', 'Close Ultimate…', 'Use an HTTPS origin…'], 'a live tab offers Close, not Remove')
       await b.stop()
       await until('dim', async () => (await hub.tab('Website'))?.dimmed)
       const folder = projectHome(home, root)
@@ -278,7 +278,7 @@ export async function runRuleChecks(check: Check) {
     const dragged = await hub.labels()
     assert.deepEqual(dragged, [last, first, order[1]])
     assert.deepEqual(hub.savedTabs().map(({ root }) => String(root).split('/').pop()), dragged, 'array order is the order')
-    assert.ok(hub.savedTabs().every((tab) => Object.keys(tab).join() === 'root,name,groupId,lifecycle,favorite'), 'each saved tab holds only root, name, groupId, lifecycle, and favorite')
+    assert.ok(hub.savedTabs().every((tab) => Object.keys(tab).join() === 'root,name,groupId,lifecycle,favorite,approvedOrigin'), 'each saved tab holds only root, name, groupId, lifecycle, favorite, and approvedOrigin')
     const middle = dragged[1]
     const middleStub = [a, b, c].find(({ root }) => root.endsWith(middle))!
     await hub.select(dragged[0])

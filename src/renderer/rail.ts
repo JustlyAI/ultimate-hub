@@ -1,5 +1,5 @@
 import type { Hub } from '../preload'
-import { STATUS_ORDER, type Row, type RowLifecycle, type Sidebar, type StatusKind } from '../shared/tabs'
+import { isDown, STATUS_ORDER, type Row, type RowLifecycle, type Sidebar, type StatusKind } from '../shared/tabs'
 import { reveal } from './reveal'
 
 declare const hub: Hub
@@ -16,6 +16,7 @@ const LIFECYCLE: Record<Exclude<RowLifecycle, 'running'>, string> = {
   stopping: 'Stopping…',
   closing: 'Closing…',
   starting: 'Starting…',
+  unreached: 'Not reached',
 }
 // The edge markers count only these, because only these ask the user to act.
 const URGENT: readonly StatusKind[] = ['needs-you', 'failed']
@@ -92,7 +93,7 @@ function short(text: string): HTMLSpanElement {
 /** A favorite has two tiles, so the copy in Favorites has the prefix `fav:` in its focus key. */
 function tile(row: Row, group: string | null, prefix = ''): HTMLLIElement {
   const item = document.createElement('li')
-  const dimmed = row.lifecycle === 'paused' || row.lifecycle === 'stopped'
+  const dimmed = isDown(row.lifecycle)
   item.className = dimmed ? 'rail-tile dimmed' : 'rail-tile'
   item.role = 'tab'
   item.tabIndex = 0
@@ -118,7 +119,7 @@ function tile(row: Row, group: string | null, prefix = ''): HTMLLIElement {
 /** A collapsed group or Favorites: one tile with its count and its most urgent status. It opens a menu of its tabs. */
 function stack(key: string, title: string, rows: Row[], status: StatusKind | null, selected: boolean): HTMLLIElement {
   const item = document.createElement('li')
-  const dimmed = rows.every((row) => row.lifecycle === 'paused' || row.lifecycle === 'stopped')
+  const dimmed = rows.every((row) => isDown(row.lifecycle))
   item.className = dimmed ? 'rail-tile stack dimmed' : 'rail-tile stack'
   item.role = 'tab'
   item.tabIndex = 0

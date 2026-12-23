@@ -4,15 +4,21 @@ import { parseSaved } from '../src/main/saved.ts'
 import { chooseSandboxes, parseListeners, parseSandboxLock, parseStatus } from '../src/main/ultimate.ts'
 import {
   activeAfter,
+  conversationAt,
   groupNameRefusal,
   INSTANCE_CHANGED,
   initialState,
+  localOrigin,
   mainOf,
+  originRefusal,
+  pageOriginOf,
   reduce,
   rootAtUrl,
   searchOf,
   selectedRoot,
   sidebarOf,
+  statusTargets,
+  tailnetOrigin,
   type SearchResult,
   type Command,
   type GroupId,
@@ -35,7 +41,7 @@ const [A, B, C, D] = ['/p/alpha', '/p/beta', '/p/gamma', '/p/delta']
 const NOW = 1000
 
 const live = (root: string, port: number): Instance => ({ root, port })
-const saved = (root: string, name: string | null = null, groupId: GroupId | null = null): SavedTab => ({ root, name, groupId, lifecycle: null, favorite: false })
+const saved = (root: string, name: string | null = null, groupId: GroupId | null = null): SavedTab => ({ root, name, groupId, lifecycle: null, favorite: false, approvedOrigin: null })
 const savedOf = (...tabs: SavedTab[]): Saved => ({ groups: [], tabs, zoom: 1, sidebar: 'full', favoritesCollapsed: false })
 const scan = (...instances: Instance[]): Command => ({ type: 'scan', instances, fresh: true })
 const notRunning = (root: string, label: string): MainArea => ({ kind: 'message', root, label, lifecycle: 'stopped', error: null })
@@ -51,11 +57,11 @@ const statusList = (state: TabsState) => sidebarOf(state).status.map(({ label, r
 test('running projects appear with the folder name and the first one is selected', () => {
   const state = start(scan(live(A, 4747), live(B, 4748)))
   const rows = [
-    { root: A, label: 'alpha', port: 4747, selected: true, lifecycle: 'running', status: 'unknown', error: null, favorite: false },
-    { root: B, label: 'beta', port: 4748, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false },
+    { root: A, label: 'alpha', port: 4747, selected: true, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null },
+    { root: B, label: 'beta', port: 4748, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null },
   ]
   assert.deepEqual(sidebarOf(state), { form: 'full', favorites: { collapsed: false, status: null, rows: [] }, groups: [], ungrouped: rows, status: [{ kind: 'unknown', label: 'Unknown', rows }] })
-  assert.deepEqual(mainOf(state), { kind: 'page', root: A, port: 4747 })
+  assert.deepEqual(mainOf(state), { kind: 'page', root: A, origin: 'http://127.0.0.1:4747' })
 })
 
 test('a new tab takes the suggested name and group once, and the user\'s own choices win', () => {
@@ -88,8 +94,8 @@ test('named tabs dim when the project stops, and do not lose their name', () => 
     scan(live(A, 4747)),
   )
   assert.deepEqual(sidebarOf(state).ungrouped, [
-    { root: A, label: 'alpha', port: 4747, selected: true, lifecycle: 'running', status: 'unknown', error: null, favorite: false },
-    { root: B, label: 'Website', port: null, selected: false, lifecycle: 'stopped', status: null, error: null, favorite: false },
+    { root: A, label: 'alpha', port: 4747, selected: true, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null },
+    { root: B, label: 'Website', port: null, selected: false, lifecycle: 'stopped', status: null, error: null, favorite: false, approvedOrigin: null },
   ])
   assert.deepEqual(statusList(state), [['Unknown', ['alpha']]], 'a dimmed tab has no status row')
 })
@@ -101,7 +107,7 @@ test('an unnamed tab that is not selected leaves the list when its project stops
 
 test('an unnamed selected tab stays dimmed until another tab is selected', () => {
   const dimmed = start(scan(live(A, 4747), live(B, 4748)), scan(live(B, 4748)))
-  assert.deepEqual(sidebarOf(dimmed).ungrouped[0], { root: A, label: 'alpha', port: null, selected: true, lifecycle: 'stopped', status: null, error: null, favorite: false })
+  assert.deepEqual(sidebarOf(dimmed).ungrouped[0], { root: A, label: 'alpha', port: null, selected: true, lifecycle: 'stopped', status: null, error: null, favorite: false, approvedOrigin: null })
   assert.deepEqual(statusList(dimmed), [['Unknown', ['beta']]], 'a dimmed selected tab has no status row')
   assert.deepEqual(mainOf(dimmed), notRunning(A, 'alpha'))
   assert.deepEqual(labels(run(dimmed, { type: 'select', root: B })), ['beta'])
@@ -140,9 +146,9 @@ test('a project that returns on a new port keeps its name and position', () => {
     scan(live(B, 4748)),
     scan(live(A, 5000), live(B, 4748)),
   )
-  assert.deepEqual(sidebarOf(state).ungrouped[0], { root: A, label: 'Website', port: 5000, selected: true, lifecycle: 'running', status: 'unknown', error: null, favorite: false })
+  assert.deepEqual(sidebarOf(state).ungrouped[0], { root: A, label: 'Website', port: 5000, selected: true, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null })
   assert.equal(kindOf(state, A), 'unknown')
-  assert.deepEqual(mainOf(state), { kind: 'page', root: A, port: 5000 })
+  assert.deepEqual(mainOf(state), { kind: 'page', root: A, origin: 'http://127.0.0.1:5000' })
 })
 
 test('a hidden project goes back to its place, and a new project goes to the end', () => {
@@ -264,8 +270,8 @@ test('a port that passes between projects follows each root, never the port', ()
     scan(live(B, 4747)),
   )
   assert.deepEqual(sidebarOf(state).ungrouped, [
-    { root: A, label: 'Website', port: null, selected: true, lifecycle: 'stopped', status: null, error: null, favorite: false },
-    { root: B, label: 'beta', port: 4747, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false },
+    { root: A, label: 'Website', port: null, selected: true, lifecycle: 'stopped', status: null, error: null, favorite: false, approvedOrigin: null },
+    { root: B, label: 'beta', port: 4747, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null },
   ])
   assert.deepEqual(statusList(state), [['Unknown', ['beta']]])
   assert.deepEqual(mainOf(state), notRunning(A, 'Website'))
@@ -322,7 +328,7 @@ test('lsof output gives the ports of each process', () => {
 const status = (root: string, port: number, fields: Partial<InstanceStatus>, since?: number): Command => ({
   type: 'status',
   root,
-  port,
+  origin: localOrigin(port),
   since,
   status: { questions: 0, failures: 0, busy: 0, ...fields },
 })
@@ -476,7 +482,7 @@ test('a stopped tab has no status row, and a tab that returns is Unknown until i
     scan(live(A, 1)),
   )
   assert.equal(kindOf(stopped, B), undefined)
-  assert.deepEqual(sidebarOf(stopped).ungrouped.find(({ root }) => root === B), { root: B, label: 'Website', port: null, selected: false, lifecycle: 'stopped', status: null, error: null, favorite: false })
+  assert.deepEqual(sidebarOf(stopped).ungrouped.find(({ root }) => root === B), { root: B, label: 'Website', port: null, selected: false, lifecycle: 'stopped', status: null, error: null, favorite: false, approvedOrigin: null })
   assert.equal(kindOf(run(stopped, scan(live(A, 1), live(B, 2))), B), 'unknown')
 })
 
@@ -594,7 +600,7 @@ test('Move to group puts the tab at the end of that group, or of Ungrouped, and 
   assert.deepEqual(topList(state), [['Product', ['beta', 'Website']], ['Ungrouped', ['alpha', 'delta']]])
   const back = run(state, toGroup(B, null))
   assert.deepEqual(topList(back), [['Product', ['Website']], ['Ungrouped', ['alpha', 'delta', 'beta']]])
-  assert.deepEqual(mainOf(state), { kind: 'page', root: C, port: 3 })
+  assert.deepEqual(mainOf(state), { kind: 'page', root: C, origin: 'http://127.0.0.1:3' })
   assert.equal(selectedRoot(state), C)
   assert.deepEqual(run(state, toGroup(A, 'gone' as GroupId)).saved, state.saved, 'an unknown group changes nothing')
   assert.deepEqual(run(state, toGroup('/p/gone', G1)).saved, state.saved, 'an unknown tab changes nothing')
@@ -627,8 +633,8 @@ test('removing a group moves its tabs to the end of Ungrouped in their order, an
 test('an unnamed tab in a group stays dimmed in its place when it stops, and leaves the list once it is ungrouped and not selected', () => {
   const state = start(fourLive, create(G1, 'Product'), toGroup(B, G1), toGroup(C, G1), scan(live(A, 1), live(C, 3), live(D, 4)))
   assert.deepEqual(groupView(state, G1).rows, [
-    { root: B, label: 'beta', port: null, selected: false, lifecycle: 'stopped', status: null, error: null, favorite: false },
-    { root: C, label: 'gamma', port: 3, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false },
+    { root: B, label: 'beta', port: null, selected: false, lifecycle: 'stopped', status: null, error: null, favorite: false, approvedOrigin: null },
+    { root: C, label: 'gamma', port: 3, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null },
   ])
   assert.equal(groupView(state, G1).count, 2, 'the count holds live and dimmed rows')
   assert.equal(kindOf(state, B), undefined, 'a dimmed tab in a group has no status row')
@@ -771,7 +777,7 @@ test('the zoom command changes only the saved zoom, and survives a save and relo
 })
 
 test('tabs.json without zoom, or with a bad zoom, reads as actual size and keeps its tabs', () => {
-  const tabs = [{ root: A, name: 'Website', groupId: null, lifecycle: null, favorite: false }]
+  const tabs = [{ root: A, name: 'Website', groupId: null, lifecycle: null, favorite: false, approvedOrigin: null }]
   for (const zoom of [undefined, null, '1.5', 0, 0.1, 6, Number.NaN, {}])
     assert.deepEqual(parseSaved({ groups: [], tabs, zoom }), { groups: [], tabs, zoom: 1, sidebar: 'full', favoritesCollapsed: false }, `zoom ${String(zoom)}`)
   assert.equal(parseSaved({ groups: [], tabs, zoom: 0.25 }).zoom, 0.25)
@@ -792,7 +798,7 @@ test('toggle-sidebar changes only the saved form, shows in the sidebar view, and
 })
 
 test('tabs.json without a sidebar form, or with a bad one, reads as full and keeps its tabs', () => {
-  const tabs = [{ root: A, name: 'Website', groupId: null, lifecycle: null, favorite: false }]
+  const tabs = [{ root: A, name: 'Website', groupId: null, lifecycle: null, favorite: false, approvedOrigin: null }]
   for (const sidebar of [undefined, null, 'hidden', true, 40, {}])
     assert.deepEqual(parseSaved({ groups: [], tabs, zoom: 1, sidebar }), { groups: [], tabs, zoom: 1, sidebar: 'full', favoritesCollapsed: false }, `sidebar ${String(sidebar)}`)
   assert.equal(parseSaved({ groups: [], tabs, zoom: 1, sidebar: 'rail' }).sidebar, 'rail')
@@ -1000,7 +1006,7 @@ const add = (root: string, launcher: typeof LAUNCHER | null = LAUNCHER): Command
 test('add: a new stopped project goes to the end of Ungrouped, selected, with the record that Play starts from', () => {
   const state = run(start(scan(live(A, 1))), { type: 'create-group', id: 'g' as GroupId, name: 'Work' }, { type: 'move-to-group', root: A, groupId: 'g' as GroupId }, add(D))
   assert.equal(state.selected, D)
-  assert.deepEqual(state.saved.tabs.at(-1), { root: D, name: null, groupId: null, lifecycle: { kind: 'paused', launcher: LAUNCHER }, favorite: false })
+  assert.deepEqual(state.saved.tabs.at(-1), { root: D, name: null, groupId: null, lifecycle: { kind: 'paused', launcher: LAUNCHER }, favorite: false, approvedOrigin: null })
   assert.deepEqual(sidebarOf(state).ungrouped.map((row) => [row.label, row.lifecycle]), [['delta', 'paused']])
   assert.equal(run(state, act(D, 'play')).operations[D]?.action, 'play', 'Play accepts it')
 })
@@ -1023,7 +1029,7 @@ test('add: a running project is only selected, and its collapsed group opens', (
 test('add: a known project keeps its name, group, and place, and a busy or recorded one keeps its record', () => {
   const named = run(start(scan(live(A, 1), live(B, 2))), { type: 'rename', root: A, name: 'Site' }, scan(live(B, 2)))
   const state = run(named, add(A))
-  assert.deepEqual(state.saved.tabs[0], { root: A, name: 'Site', groupId: null, lifecycle: { kind: 'paused', launcher: LAUNCHER }, favorite: false })
+  assert.deepEqual(state.saved.tabs[0], { root: A, name: 'Site', groupId: null, lifecycle: { kind: 'paused', launcher: LAUNCHER }, favorite: false, approvedOrigin: null })
   const other = { node: '/other/node', entry: '/other/bin/ultimate.ts' }
   assert.deepEqual(recordOf(run(paused(), add(B, other)), B), { kind: 'paused', launcher: LAUNCHER }, 'a paused record stays')
   assert.equal(recordOf(run(pausing(), add(B, other)), B)?.kind, 'paused', 'an operation keeps its record')
@@ -1034,7 +1040,7 @@ test('lifecycle: a stopped pause shows play, keeps an unnamed unselected row in 
   const state = paused()
   assert.equal(state.operations[B], undefined)
   assert.deepEqual(labels(state), ['alpha', 'beta', 'gamma'])
-  assert.deepEqual(rowOf(state, B), { root: B, label: 'beta', port: null, selected: false, lifecycle: 'paused', status: null, error: null, favorite: false })
+  assert.deepEqual(rowOf(state, B), { root: B, label: 'beta', port: null, selected: false, lifecycle: 'paused', status: null, error: null, favorite: false, approvedOrigin: null })
   assert.equal(selectedLabel(state), 'alpha', 'the selection did not move')
   const reopened = run(initialState(parseSaved(JSON.parse(JSON.stringify(state.saved)))), scan(live(A, 1), live(C, 3)))
   assert.deepEqual(labels(reopened), ['alpha', 'beta', 'gamma'])
@@ -1059,7 +1065,7 @@ test('lifecycle: play ends with the record cleared, and the selection never chan
   const done = run(running, { type: 'lifecycle-started', root: B, id: play })
   assert.equal(recordOf(done, B), null)
   assert.equal(done.operations[B], undefined)
-  assert.deepEqual(rowOf(done, B), { root: B, label: 'beta', port: 7, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false })
+  assert.deepEqual(rowOf(done, B), { root: B, label: 'beta', port: 7, selected: false, lifecycle: 'running', status: 'unknown', error: null, favorite: false, approvedOrigin: null })
   assert.equal(selectedLabel(done), 'gamma')
 })
 
@@ -1085,7 +1091,7 @@ test('lifecycle: a close whose root runs again keeps the row, clears the record,
   const close = id('close-/p/beta')
   const state = run(start(scan(live(A, 1), live(B, 2))), act(B, 'close'), confirmed(B, close, null), scan(live(A, 1), live(B, 5)), stopped(B, close, true))
   assert.equal(recordOf(state, B), null)
-  assert.deepEqual(rowOf(state, B), { root: B, label: 'beta', port: 5, selected: false, lifecycle: 'running', status: 'unknown', error: INSTANCE_CHANGED, favorite: false })
+  assert.deepEqual(rowOf(state, B), { root: B, label: 'beta', port: 5, selected: false, lifecycle: 'running', status: 'unknown', error: INSTANCE_CHANGED, favorite: false, approvedOrigin: null })
   assert.equal(run(state, act(B, 'pause', id('next'))).errors[B], undefined, 'the next action clears the error')
 })
 
@@ -1180,4 +1186,104 @@ test('a link to another host, another port, or another scheme names no project',
   assert.equal(rootAtUrl(state, 'https://127.0.0.1:4100/'), null)
   assert.equal(rootAtUrl(state, 'mailto:someone@example.com'), null)
   assert.equal(rootAtUrl(state, 'not a url'), null)
+})
+
+const REMOTE = 'https://mac-b.tail1234.ts.net:4747'
+const OTHER = 'https://mac-c.tail1234.ts.net:4747'
+const approve = (root: string, origin: string | null): Command => ({ type: 'approve-origin', root, origin })
+const answered = (root: string, origin: string): Command => ({ type: 'status', root, origin, since: undefined, status: { questions: 1, failures: 0, busy: 0 } })
+
+test('only a bare HTTPS origin on a full MagicDNS name can be approved', () => {
+  assert.equal(tailnetOrigin(` ${REMOTE}/ `), REMOTE)
+  assert.equal(tailnetOrigin('https://mac-b.tail1234.ts.net:443'), 'https://mac-b.tail1234.ts.net')
+  for (const bad of [
+    'http://mac-b.tail1234.ts.net:4747',
+    'https://mac-b:4747',
+    'https://100.64.0.7:4747',
+    'https://ts.net',
+    'https://tail1234.ts.net',
+    'https://mac-b.tail1234.ts.net.example.com',
+    'https://example.com/#mac-b.tail1234.ts.net',
+    'https://user@mac-b.tail1234.ts.net',
+    `${REMOTE}/path`,
+    `${REMOTE}/?conversation=1`,
+    'mac-b.tail1234.ts.net',
+    '',
+    null,
+    7,
+  ])
+    assert.equal(tailnetOrigin(bad), null, String(bad))
+})
+
+test('an approved origin replaces the local one for its own project only, and its page waits for an answer', () => {
+  const state = start(scan(live(A, 1), live(B, 2)), approve(A, REMOTE))
+  assert.deepEqual(statusTargets(state), [{ root: B, port: 2 }, { root: A, approvedOrigin: REMOTE }])
+  assert.equal(pageOriginOf(state, A), null)
+  assert.equal(pageOriginOf(state, B), localOrigin(2))
+  assert.deepEqual(mainOf(state), { kind: 'message', root: A, label: 'alpha', lifecycle: 'unreached', error: null })
+  const reached = run(state, answered(A, REMOTE))
+  assert.deepEqual(mainOf(reached), { kind: 'page', root: A, origin: REMOTE })
+  assert.equal(kindOf(reached, A), 'needs-you')
+  assert.equal(kindOf(run(reached, scan(live(B, 2))), A), 'needs-you', 'a local stop does not change the row')
+  assert.equal(pageOriginOf(run(reached, scan(live(A, 9), live(B, 2))), A), REMOTE, 'a new lock does not move the row')
+  const back = run(reached, approve(A, null))
+  assert.deepEqual(mainOf(back), { kind: 'page', root: A, origin: localOrigin(1) })
+  assert.equal(kindOf(back, A), 'unknown', 'the status of the other Ultimate goes')
+})
+
+test('an approval is refused for a bad origin, an unknown project, and an origin of another tab', () => {
+  const state = start(scan(live(A, 1), live(B, 2)), approve(A, REMOTE))
+  assert.equal(originRefusal(state.saved.tabs, B, REMOTE), 'other-project')
+  assert.equal(originRefusal(state.saved.tabs, A, REMOTE), null)
+  for (const command of [approve(B, REMOTE), approve(B, 'https://example.com'), approve(D, OTHER)]) assert.equal(run(state, command), state)
+})
+
+test('an answer or a failure of an origin that is not the approved one changes nothing', () => {
+  const state = start(scan(live(A, 1)), approve(A, REMOTE))
+  const failed = (origin: string, page: boolean): Command => ({ type: 'remote-failed', root: A, origin, error: 'no', page })
+  for (const command of [answered(A, OTHER), answered(A, localOrigin(1)), failed(OTHER, true), { type: 'remote-refused', root: A, origin: OTHER } as const])
+    assert.equal(run(state, command), state)
+  const reached = run(state, answered(A, REMOTE))
+  assert.equal(run(reached, failed(REMOTE, false)), reached, 'a failed status call keeps the page')
+  assert.deepEqual(mainOf(run(reached, failed(REMOTE, true))), { kind: 'message', root: A, label: 'alpha', lifecycle: 'unreached', error: 'no' })
+})
+
+test('a page that failed waits 30 seconds before an answer opens it again', () => {
+  const failed = run(start(scan(live(A, 1)), approve(A, REMOTE), answered(A, REMOTE)), { type: 'remote-failed', root: A, origin: REMOTE, error: 'no page', page: true })
+  const soon = reduce(failed, answered(A, REMOTE), NOW + 29_999)
+  assert.deepEqual(mainOf(soon), { kind: 'message', root: A, label: 'alpha', lifecycle: 'unreached', error: 'no page' })
+  assert.deepEqual(mainOf(reduce(soon, answered(A, REMOTE), NOW + 30_000)), { kind: 'page', root: A, origin: REMOTE })
+})
+
+test('a tab with an approved origin has no lifecycle actions, so Hub never signals its hidden local Ultimate', () => {
+  const state = start(scan(live(A, 1)), approve(A, REMOTE), answered(A, REMOTE))
+  for (const action of ['pause', 'close', 'play'] as const) assert.equal(run(state, { type: 'lifecycle', root: A, id: 'op' as OperationId, action }), state)
+})
+
+test('no data of a scan can give or change an approval', () => {
+  const planted = { ...live(A, 1), approvedOrigin: OTHER, origin: OTHER, suggested: { name: 'x', group: null, approvedOrigin: OTHER } }
+  assert.equal(start(scan(planted)).saved.tabs[0].approvedOrigin, null)
+  assert.equal(start(scan(live(A, 1)), approve(A, REMOTE), scan(planted)).saved.tabs[0].approvedOrigin, REMOTE)
+})
+
+test('a saved approval loads, and a bad one costs only the approval', () => {
+  const load = (approvedOrigin: unknown) => parseSaved({ groups: [], tabs: [{ root: A, name: 'Website', groupId: null, approvedOrigin }] }).tabs[0]
+  assert.equal(load(REMOTE).approvedOrigin, REMOTE)
+  for (const bad of [undefined, 'https://example.com', 7]) assert.deepEqual(load(bad), saved(A, 'Website'))
+})
+
+test('a link to an approved origin names its project, and a link to the local Ultimate it hides names none', () => {
+  const state = start(scan(live(A, 1), live(B, 2)), approve(A, REMOTE))
+  assert.equal(rootAtUrl(state, `${REMOTE}/?conversation=3`), A)
+  assert.equal(rootAtUrl(state, 'http://127.0.0.1:1/'), null)
+  assert.equal(rootAtUrl(state, OTHER), null)
+})
+
+test('a conversation comes only from a valid id at the page\'s own origin', () => {
+  const origin = localOrigin(1)
+  assert.equal(conversationAt(`${origin}/?conversation=43&message=2`, origin), 43)
+  for (const bad of ['', '?conversation=', '?conversation=0', '?conversation=-1', '?conversation=1e3', '?conversation=4x', '?conversation=99999999999999999999'])
+    assert.equal(conversationAt(`${origin}/${bad}`, origin), null, bad)
+  for (const url of [`${localOrigin(2)}/?conversation=43`, `http://localhost:1/?conversation=43`, 'about:blank', ''])
+    assert.equal(conversationAt(url, origin), null, url)
 })

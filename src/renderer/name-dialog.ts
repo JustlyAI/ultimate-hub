@@ -1,14 +1,20 @@
-import type { NameRefusal } from '../shared/tabs'
+import type { NameRefusal, OriginRefusal } from '../shared/tabs'
 
-const REFUSALS: Record<NameRefusal, string> = {
+type Refusal = NameRefusal | OriginRefusal
+
+const REFUSALS: Record<Refusal, string> = {
   empty: 'Enter a name.',
   'too-long': 'Use 60 characters or fewer.',
   taken: 'This name is in use.',
+  'not-tailnet': 'Enter only an origin, such as https://mac-b.tail1234.ts.net:4747.',
+  'other-project': 'Another tab uses this origin.',
 }
 
 const dialog = document.querySelector<HTMLDialogElement>('#name-dialog')!
 const form = dialog.querySelector('form')!
 const title = dialog.querySelector<HTMLElement>('#name-title')!
+const note = dialog.querySelector<HTMLElement>('#name-note')!
+const label = dialog.querySelector<HTMLElement>('#name-label')!
 const input = dialog.querySelector<HTMLInputElement>('#name-input')!
 const refusal = dialog.querySelector<HTMLElement>('#name-refusal')!
 const cancel = dialog.querySelector<HTMLButtonElement>('#name-cancel')!
@@ -19,10 +25,15 @@ export function askName(options: {
   title: string
   action: string
   initial: string
-  refusalOf: (name: string) => NameRefusal | null
+  label?: string
+  note?: string
+  refusalOf: (name: string) => Refusal | null
 }): Promise<string | null> {
   title.textContent = options.title
   ok.textContent = options.action
+  label.textContent = options.label ?? 'Name'
+  note.textContent = options.note ?? ''
+  note.hidden = options.note === undefined
   input.value = options.initial
   showRefusal(null)
   dialog.showModal()
@@ -56,7 +67,7 @@ export function askName(options: {
   })
 }
 
-function showRefusal(problem: NameRefusal | null) {
+function showRefusal(problem: Refusal | null) {
   refusal.hidden = problem === null
   refusal.textContent = problem === null ? '' : REFUSALS[problem]
   input.ariaInvalid = String(problem !== null)

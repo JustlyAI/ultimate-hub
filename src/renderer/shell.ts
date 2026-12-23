@@ -2,6 +2,8 @@ import type { Hub } from '../preload'
 import type { MenuChoice, Point } from '../shared/menu'
 import {
   groupNameRefusal,
+  isDown,
+  originRefusal,
   PANEL_GAP,
   sidebarWidth,
   TITLE_BAR,
@@ -34,6 +36,8 @@ const UNGROUPED_CHOICE = 'ungrouped'
 const RENAME_CHOICE = 'rename'
 const CLOSE_CHOICE = 'close'
 const REMOVE_CHOICE = 'remove'
+const APPROVE_CHOICE = 'approve-origin'
+const REVOKE_CHOICE = 'revoke-origin'
 const REMOVE_MESSAGE = 'Instances move to Ungrouped. Their servers keep running.'
 // A favorite has two rows. The copy in Favorites has this prefix in each focus key.
 const FAVORITE_COPY = 'fav:'
@@ -195,12 +199,13 @@ function render(view: Sidebar, main: MainArea) {
   showMessage(main)
 }
 
-const MESSAGE: Record<Exclude<RowLifecycle, 'running'>, (label: string) => string> = {
+const MESSAGE: Record<Exclude<RowLifecycle, 'running'>, (label: string, error: string | null) => string> = {
   stopped: (label) => `${label} is not running`,
   paused: () => 'Paused',
   stopping: () => 'Stopping…',
   closing: () => 'Closing…',
   starting: () => 'Starting…',
+  unreached: (label, error) => (error ? `Hub cannot reach ${label}` : 'Connecting…'),
 }
 
 function showMessage(main: MainArea) {
@@ -208,7 +213,7 @@ function showMessage(main: MainArea) {
     message.replaceChildren(main.kind === 'empty' ? 'No Ultimate running' : '')
     return
   }
-  const parts: HTMLElement[] = [span('notice', MESSAGE[main.lifecycle](main.label))]
+  const parts: HTMLElement[] = [span('notice', MESSAGE[main.lifecycle](main.label, main.error))]
   if (main.error) {
     const error = span('error', main.error)
     error.role = 'alert'
@@ -426,17 +431,21 @@ async function groupMenu(id: GroupId, at: Point) {
   focusKey(`menu:${id}`, false)
 }
 
-/** Rename, Close or Remove, then Move to group when the user has groups. The trailing button, a right-click, and Shift+F10 open it. */
+/** Rename, Close or Remove, the approved origin, then Move to group when the user has groups. The trailing button, a right-click, and Shift+F10 open it. */
 async function rowMenu(row: Row, from: GroupId | null, at: Point, prefix: string) {
   const { groups } = current[0]
+  const approved = row.approvedOrigin !== null
+  const settled = approved || row.lifecycle === 'running' || isDown(row.lifecycle)
   const first: MenuChoice =
-    row.lifecycle === 'running'
+    row.lifecycle === 'running' && !approved
       ? { id: CLOSE_CHOICE, label: 'Close Ultimate…' }
-      : { id: REMOVE_CHOICE, label: 'Remove from Hub', enabled: row.lifecycle === 'paused' || row.lifecycle === 'stopped' }
+      : { id: REMOVE_CHOICE, label: 'Remove from Hub', enabled: settled }
   const choice = await hub.pick(
     [
       { id: RENAME_CHOICE, label: 'Rename' },
       first,
+      { id: APPROVE_CHOICE, label: approved ? 'Change HTTPS origin…' : 'Use an HTTPS origin…', enabled: settled },
+      ...(approved ? [{ id: REVOKE_CHOICE, label: 'Stop using HTTPS origin' }] : []),
       ...(groups.length === 0
         ? []
         : [
@@ -450,15 +459,31 @@ async function rowMenu(row: Row, from: GroupId | null, at: Point, prefix: string
   if (choice === RENAME_CHOICE) rename(row.root, prefix)
   else if (choice === CLOSE_CHOICE) hub.lifecycle(row.root, 'close')
   else if (choice === REMOVE_CHOICE) hub.send({ type: 'remove', root: row.root })
+  else if (choice === APPROVE_CHOICE) await approveOrigin(row, prefix)
+  else if (choice === REVOKE_CHOICE) hub.send({ type: 'approve-origin', root: row.root, origin: null })
   else if (choice !== null) hub.send({ type: 'move-to-group', root: row.root, groupId: choice === UNGROUPED_CHOICE ? null : (choice as GroupId) })
+}
+
+/** The approval names the project, and its button is the only way to give a tab an origin. */
+async function approveOrigin(row: Row, prefix: string) {
+  const origin = await askName({
+    title: `HTTPS origin for ${row.label}`,
+    action: 'Approve origin',
+    initial: row.approvedOrigin ?? '',
+    label: 'Origin',
+    note: `Hub will ask this origin for status and show its page in the tab of ${row.root}. Approve only your own Ultimate on your tailnet.`,
+    refusalOf: (text) => originRefusal([...current[0].groups.flatMap(({ rows }) => rows), ...current[0].ungrouped], row.root, text),
+  })
+  if (origin !== null) hub.send({ type: 'approve-origin', root: row.root, origin })
+  focusKey(`${prefix}rowmenu:${row.root}`, false)
 }
 
 function rowElement(row: Row, role: 'tab' | 'option'): HTMLLIElement {
   const item = document.createElement('li')
-  item.className = row.lifecycle === 'paused' || row.lifecycle === 'stopped' ? 'tab dimmed' : 'tab'
+  item.className = isDown(row.lifecycle) ? 'tab dimmed' : 'tab'
   item.role = role
   item.ariaSelected = String(row.selected)
-  item.title = row.root
+  item.title = row.approvedOrigin ? `${row.root}\n${row.approvedOrigin}` : row.root
   item.dataset.root = row.root
   item.append(span('label', row.label))
   if (row.error) {
@@ -468,7 +493,9 @@ function rowElement(row: Row, role: 'tab' | 'option'): HTMLLIElement {
     mark.title = row.error
     item.append(mark)
   }
-  if (row.lifecycle === 'paused') item.append(span('state', 'Paused'))
+  // The machine's name, where a local tab shows its port.
+  if (row.approvedOrigin) item.append(span('state', new URL(row.approvedOrigin).hostname.split('.')[0]))
+  else if (row.lifecycle === 'paused') item.append(span('state', 'Paused'))
   else if (row.port !== null) item.append(span('port', String(row.port)))
   item.addEventListener('click', () => hub.send({ type: 'select', root: row.root }))
   return item
@@ -574,6 +601,7 @@ const BUSY: Partial<Record<RowLifecycle, string>> = { stopping: 'Stopping', clos
 
 /** Pause on a running row, Start on a paused row, and a disabled progress indicator while Hub acts. */
 function lifecycleButton(row: Row, prefix: string): HTMLButtonElement | null {
+  if (row.approvedOrigin) return null
   const progress = BUSY[row.lifecycle]
   const kind = row.lifecycle === 'running' ? 'pause' : row.lifecycle === 'paused' ? 'play' : progress ? 'busy' : null
   if (kind === null) return null

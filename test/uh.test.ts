@@ -448,7 +448,7 @@ test('a guarded sandbox shows, and gets its host-only token once its port is pro
 test("the app's status poll gets a guarded sandbox's counts with its proven token", async () => {
   process.env.HOME = home
   const answered = new Promise<{ busy: number }>((done) =>
-    createStatusPoller((line) => assert.fail(line), (command) => done(command.status))([{ root: WARDED_ROOT, port: portOf(warded) }], () => undefined),
+    createStatusPoller((line) => assert.fail(line), (command) => command.type === 'status' && done(command.status))([{ root: WARDED_ROOT, port: portOf(warded) }], () => undefined),
   )
   assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
   assert.ok(state.sandboxTokens.includes(SANDBOX_TOKEN))
@@ -486,7 +486,7 @@ test('a sandbox with no token file answers uh without a proof, and gets no token
 test("the app's status poll gets the counts of a sandbox with no token file without a proof", async () => {
   process.env.HOME = home
   const answered = new Promise<{ busy: number }>((done, fail) =>
-    createStatusPoller(fail, (command) => done(command.status))([{ root: OPEN_ROOT, port: portOf(open) }], () => undefined),
+    createStatusPoller(fail, (command) => command.type === 'status' && done(command.status))([{ root: OPEN_ROOT, port: portOf(open) }], () => undefined),
   )
   assert.deepEqual(await answered, { busy: 2, questions: 1, failures: 3 })
   assert.equal(state.leaked.length, 0, 'a token reached another port')

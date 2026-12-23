@@ -16,13 +16,23 @@ These packages run during the build and are not included in the app. `pnpm audit
 
 ## Scope
 
-Ultimate Hub runs on your Mac and listens on no network port. It reads the lock file of each Ultimate under `~/.ultimate/projects/` and process data from `lsof` and `ps`. It asks each running Ultimate for its status on `127.0.0.1`. For an Ultimate that refuses requests from outside its own page, the status call carries the token from its owner-only `uh.token` file, and only after Hub has proved that the port belongs to that Ultimate ([docs/cli-contract.md](docs/cli-contract.md), [docs/sandbox.md](docs/sandbox.md)). Hub shows Ultimate's web UI in Electron. The app does not read project files or conversations. The `uh` CLI uses the same local API, and `uh read` and `uh wait` return a conversation's newest answer.
+Ultimate Hub runs on your Mac and listens on no network port. It reads the lock file of each Ultimate under `~/.ultimate/projects/` and process data from `lsof` and `ps`. It asks each running Ultimate for its status on `127.0.0.1`. It contacts another machine only at an HTTPS origin that you approved for one tab (below). For an Ultimate that refuses requests from outside its own page, the status call carries the token from its owner-only `uh.token` file, and only after Hub has proved that the port belongs to that Ultimate ([docs/cli-contract.md](docs/cli-contract.md), [docs/sandbox.md](docs/sandbox.md)). Hub shows Ultimate's web UI in Electron. The app does not read project files or conversations. The `uh` CLI uses the same local API, and `uh read` and `uh wait` return a conversation's newest answer.
+
+An approved origin is a tailnet HTTPS origin that you enter for one project in Hub's dialog. Hub saves it in `tabs.json`. The status call and the page of that tab then go to that origin and to no other:
+
+- No lock, label file, page, link, or redirect can add or change an approval. The status call follows no redirect. The page cannot move its tab to another origin.
+- Both connections need a valid certificate for the name, and there are no exceptions. The page opens only after the origin has answered the status call.
+- Hub never sends a `uh.token` or any other credential of this Mac there. The other Ultimate's own access rules apply.
+- The page runs in the same session partition as the project's local page, with the same browser permissions. Cookies and storage still belong to each origin, so neither page reads those of the other. They stay after the approval ends.
+
+`bin/remote-ultimate` is a separate program that you start. It connects with `ssh`.
 
 A vulnerability is anything that breaks this model without an action by the user. For example:
 
 - a remote party reaches Hub, or drives an Ultimate through Hub;
 - a project path or URL loads the wrong Ultimate, or escapes its tab's session partition;
 - the terminal panel, Pause, Play, or Close affects a process or project that the user did not choose;
+- a tab contacts or shows a remote origin that the user did not approve for that project;
 - secrets from Ultimate or the machine go into Hub's logs or files;
 - a `uh.token` reaches any process other than the Ultimate it belongs to.
 

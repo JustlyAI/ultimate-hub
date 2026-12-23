@@ -765,6 +765,14 @@ button:focus-visible,
   font-size: 13px;
 }
 
+#name-note {
+  margin: 0 0 10px;
+  color: #a4aabd;
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
 #name-dialog label {
   display: flex;
   flex-direction: column;

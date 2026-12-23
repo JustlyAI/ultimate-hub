@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { type BaseWindow, type Input, shell, type WebContents, WebContentsView } from 'electron'
-import { portOf, TITLE_BAR, type MainArea, type TabsState } from '../shared/tabs'
+import { conversationAt, pageOriginOf, TITLE_BAR, type MainArea, type TabsState } from '../shared/tabs'
 
-type Page = { view: WebContentsView; port: number }
+type Page = { view: WebContentsView; origin: string }
 
-const addressOf = (port: number) => `http://127.0.0.1:${port}`
+/** The conversation in the main frame of a root's page, and the origin that showed it. */
+export type Shown = { root: string; origin: string; conversation: number }
 
 // A port can pass from one project to another, and browser storage belongs to an origin, which includes the port.
 // Without a session for each project, one project's drafts appear in another project's tab.
@@ -21,8 +22,11 @@ export function createPages(
   pageHeight: () => number,
   sidebarWidth: () => number,
   openTab: (url: string) => boolean,
+  onLoadFailed: (root: string, origin: string, reason: string) => void,
 ) {
   const pages = new Map<string, Page>()
+  // The last proven conversation of each root. It outlives the page, so a new port or a new page opens it.
+  const conversations = new Map<string, number>()
   let shown: string | null = null
   let zoom = 1
 
@@ -46,9 +50,9 @@ export function createPages(
     if (!openTab(url)) openExternal(url)
   }
 
-  function open(root: string, port: number) {
+  function open(root: string, origin: string) {
     const view = new WebContentsView({ webPreferences: { partition: partitionOf(root), focusOnNavigation: false } })
-    const page = { view, port }
+    const page = { view, origin }
     const contents = view.webContents
     view.setBackgroundColor('#16181d')
     contents.setWindowOpenHandler(({ url }) => {
@@ -57,7 +61,7 @@ export function createPages(
     })
     const keepOnProject = (event: Electron.Event<Electron.WebContentsWillRedirectEventParams>) => {
       // An iframe can show any site. Only the main frame decides which project the tab shows.
-      if (!event.isMainFrame || new URL(event.url).origin === addressOf(page.port)) return
+      if (!event.isMainFrame || new URL(event.url).origin === page.origin) return
       event.preventDefault()
       leave(event.url)
     }
@@ -67,21 +71,37 @@ export function createPages(
     // A zoom set before the first load is lost, and Chromium can remember another level for this session.
     contents.on('did-navigate', () => contents.setZoomFactor(zoom))
     // Closing the view leaves the plain background. The next scan opens the page again if the project still runs.
-    contents.on('did-fail-load', (_event, code, _text, _url, isMainFrame) => {
-      if (isMainFrame && code !== -3) close(root)
+    contents.on('did-fail-load', (_event, code, text, _url, isMainFrame) => {
+      if (!isMainFrame || code === -3) return
+      close(root)
+      onLoadFailed(root, page.origin, text)
     })
     contents.on('render-process-gone', () => close(root))
     pages.set(root, page)
     window.contentView.addChildView(view)
     layout(page)
-    load(page)
+    load(root, page)
   }
 
-  function load({ view, port }: Page) {
-    view.webContents.loadURL(addressOf(port)).catch(() => {})
+  function load(root: string, { view, origin }: Page) {
+    const conversation = conversations.get(root)
+    view.webContents.loadURL(conversation === undefined ? origin : `${origin}/?conversation=${conversation}`).catch(() => {})
   }
 
   return {
+    /** Read this before a scan, and give it to `remember` after. */
+    shownConversations: (): Shown[] =>
+      [...pages].flatMap(([root, { view, origin }]) => {
+        const conversation = conversationAt(view.webContents.getURL(), origin)
+        return conversation === null ? [] : [{ root, origin, conversation }]
+      }),
+    /**
+     * Keeps what the pages showed before a scan, now that the scan proved which project owns each origin. A project that
+     * takes a port can answer the old tab's page before the next scan, and its conversation must not go to the old tab.
+     */
+    remember(state: TabsState, seen: Shown[]) {
+      for (const { root, origin, conversation } of seen) if (pageOriginOf(state, root) === origin) conversations.set(root, conversation)
+    },
     /** With `holdFocus`, the keyboard stays where it is, because search has it. */
     sync(state: TabsState, main: MainArea, sidebar: WebContents, holdFocus: boolean) {
       if (state.saved.zoom !== zoom) {
@@ -89,17 +109,18 @@ export function createPages(
         for (const { view } of pages.values()) view.webContents.setZoomFactor(zoom)
       }
       for (const [root, page] of pages) {
-        const port = portOf(state, root)
-        if (port === null) close(root)
-        else if (port !== page.port) {
-          page.port = port
-          load(page)
+        const origin = pageOriginOf(state, root)
+        if (origin === null) close(root)
+        else if (origin !== page.origin) {
+          page.origin = origin
+          load(root, page)
         }
       }
+      for (const root of conversations.keys()) if (!state.saved.tabs.some((tab) => tab.root === root)) conversations.delete(root)
       let focusNewView = false
       if (main.kind === 'page' && !pages.has(main.root)) {
         focusNewView = !sidebar.isFocused()
-        open(main.root, main.port)
+        open(main.root, main.origin)
       }
       const next = main.kind === 'page' ? main.root : null
       for (const [root, { view }] of pages) view.setVisible(root === next)

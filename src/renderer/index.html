@@ -46,7 +46,8 @@
     <dialog id="name-dialog" aria-labelledby="name-title">
       <form>
         <h2 id="name-title"></h2>
-        <label>Name <input id="name-input" autocomplete="off" spellcheck="false" aria-describedby="name-refusal" /></label>
+        <p id="name-note" hidden></p>
+        <label><span id="name-label"></span><input id="name-input" autocomplete="off" spellcheck="false" aria-describedby="name-note name-refusal" /></label>
         <p id="name-refusal" role="alert" hidden></p>
         <div class="buttons">
           <button type="button" id="name-cancel">Cancel</button>

@@ -376,7 +376,7 @@ async function runRealChecks(check: Check, started: { pid: number; root: string 
       await hub.planMenus([null])
       await hub.shell().keyboard.press('Enter')
       const menu = await until('the row menu', async () => (await hub.menusShown()).at(-1), 3000)
-      assert.deepEqual(menu.items.map(({ label }) => label), ['Rename', 'Close Ultimate…'])
+      assert.deepEqual(menu.items.map(({ label }) => label), ['Rename', 'Close Ultimate…', 'Use an HTTPS origin…'])
       await hub.planSheets(['cancel'])
       await hub.topRow('alpha').locator('.life').click()
       await sheetsAfter(hub, sheets + 1)
@@ -408,7 +408,8 @@ async function runRealChecks(check: Check, started: { pid: number; root: string 
       const signals = (await hub.processCalls()).signals.length
       await hub.planSheets(['cancel'])
       await chooseClose(hub, 'Alpha Renamed')
-      const cancel = (await sheetsAfter(hub, sheets)).at(-1)!
+      // The dialog's close event, which records the answer, comes after the sheet shows.
+      const cancel = await until('the answer', async () => (await sheetsAfter(hub, sheets)).find((sheet, at) => at >= sheets && sheet.answer !== ''))
       assert.deepEqual(cancel, { title: 'Close Alpha Renamed?', text: CLOSE_WARNING, path: rootA, buttons: ['Cancel', 'Close Ultimate'], focused: 'sheet-cancel', answer: 'cancel' })
       await sleep(1000)
       assert.equal((await hub.processCalls()).signals.length, signals)
@@ -637,7 +638,7 @@ async function runProbeChecks(check: Check, started: { pid: number; root: string
       await hub.planMenus([null])
       await hub.topRow('waiter').locator('.row-menu').click()
       const menu = await until('the row menu', async () => (await hub.menusShown()).at(-1), 3000)
-      assert.deepEqual(menu.items.map(({ label, enabled }) => [label, enabled]), [['Rename', true], ['Remove from Hub', false]], 'Remove is disabled during a start')
+      assert.deepEqual(menu.items.map(({ label, enabled }) => [label, enabled]), [['Rename', true], ['Remove from Hub', false], ['Use an HTTPS origin…', false]], 'Remove is disabled during a start')
       await hub.select('waiter')
       await hub.screenshot(join(EVIDENCE, 'lifecycle-08-start-late.png'))
       assert.ok(isAlive(child.pid!), 'the app did not kill it')

@@ -12,7 +12,7 @@ pnpm dist        # build the app at dist.noindex/mac-arm64/Ultimate Hub.app
 pnpm typecheck
 pnpm test        # pure tab rules, and the `uh` CLI against a fake Ultimate
 pnpm -s verify:uh  # drive `uh` against one real Ultimate, with no build of the app
-pnpm -s verify   # drive the packaged app, or add: rules groups launch real scale search zoom terminal lifecycle sandbox window sidebar
+pnpm -s verify   # drive the packaged app, or add: rules groups launch real scale search zoom terminal lifecycle sandbox window sidebar add remote
 pnpm -s demo     # record the README demo in docs/demo from the packaged app and four real Ultimates
 ```
 
@@ -20,18 +20,18 @@ The Android app builds from `android/` with `./gradlew assembleDebug lintDebug t
 
 `pnpm dist` compiles `node-pty` for Electron, so it needs the Xcode Command Line Tools.
 
-`verify` needs a clone of Ultimate at `~/dev/ultimate-test-clone`, or set `ULTIMATE_CLONE`. Its `real` section can overwrite non-text clipboard contents. The packaged app takes the keyboard, so `verify` stops, kills what it started, and exits with 3 at the first keyboard or mouse input, when the screen locks, or when it cannot read the Mac's idle time. Such a run does not count.
+`verify` needs a clone of Ultimate at `~/dev/ultimate-test-clone`, or set `ULTIMATE_CLONE`. Its `real` section can overwrite non-text clipboard contents. Its `remote` section serves disposable HTTPS origins on loopback and needs `openssl`. The packaged app takes the keyboard, so `verify` stops, kills what it started, and exits with 3 at the first keyboard or mouse input, when the screen locks, or when it cannot read the Mac's idle time. Such a run does not count.
 
 ## Code map
 
 - `src/shared/tabs.ts`: the data shape and the pure tab rules. All tab behavior belongs here.
-- `src/main/ultimate.ts`: the only code that reads Ultimate's files, runs `lsof` or `ps` or reads `/proc` on Linux, calls its HTTP API, signals or starts an Ultimate supervisor, or reads the login shell's `PATH`. The app and `uh` both use it.
+- `src/main/ultimate.ts`: the only code that reads Ultimate's files, runs `lsof` or `ps` or reads `/proc` on Linux, calls its HTTP API on loopback or at an approved origin, signals or starts an Ultimate supervisor, or reads the login shell's `PATH`. The app and `uh` both use it.
 - `bin/uh.ts`, `src/cli/uh.ts`, and `src/cli/ledger.ts`: the `uh` CLI for scripts and automation. Node runs it directly, with no Electron and no build. `uh.ts` has the command table and the rule for `state` and `answer`. `ledger.ts` makes `new` and `send` idempotent. Its contract is `docs/cli-contract.md`.
 - `docs/sandbox.md`: the lock that a sandbox launcher writes so that Hub can show and control its Ultimate. Hub reads and proves it in `src/main/ultimate.ts`.
 - `bin/remote-ultimate`: a sandbox launcher in POSIX shell for an Ultimate on another machine. It keeps an SSH forward and the sandbox lock. `test/remote-ultimate.test.ts` runs it against a fake `ssh`.
 - `src/main/lifecycle.ts`: runs the steps of one Pause, Play, Close, or add from **+** > **Ultimate**. The rules for them are in `src/shared/tabs.ts`.
 - `src/main/saved.ts`: reads and writes `tabs.json`, with each tab's paused or closing record.
-- `src/main/pages.ts`: makes the page views match the state.
+- `src/main/pages.ts`: makes the page views match the state, keeps each page on its tab's one origin, and remembers the conversation that it showed. The rules for a local port or an approved HTTPS origin are in `src/shared/tabs.ts`.
 - `src/main/terminal.ts`: the terminal panel. It owns one `node-pty` shell for each tab, the shells' views, and the panel's size.
 - `src/main/index.ts`: the window, menu, scan loop, log, and the native menus that the shell asks for. While search or a question is open, it puts the shell view above the pages and the terminal panel.
 - `src/shared/menu.ts`: the types of a native menu and of a question that cross IPC.

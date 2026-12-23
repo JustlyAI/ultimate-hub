@@ -202,6 +202,7 @@ export async function runGroupChecks(check: Check) {
       assert.deepEqual(menu.items, [
         { type: 'normal', label: 'Rename', checked: false, enabled: true },
         { type: 'normal', label: 'Close Ultimate…', checked: false, enabled: true },
+        { type: 'normal', label: 'Use an HTTPS origin…', checked: false, enabled: true },
         { type: 'header', label: 'Move to group', checked: false, enabled: true },
         { type: 'normal', label: 'Product', checked: false, enabled: true },
         { type: 'normal', label: 'Tools', checked: false, enabled: true },
@@ -678,7 +679,7 @@ export async function runGroupChecks(check: Check) {
       assert.equal(await hub.tab('Website'), undefined)
       assert.ok(hub.log().includes('tabs.json'), hub.log())
       await until('the new shape', () => Array.isArray(hub.saved().groups))
-      assert.deepEqual(hub.saved(), { groups: [], tabs: [{ root: a.root, name: null, groupId: null, lifecycle: null, favorite: false }], zoom: 1, sidebar: 'full', favoritesCollapsed: false })
+      assert.deepEqual(hub.saved(), { groups: [], tabs: [{ root: a.root, name: null, groupId: null, lifecycle: null, favorite: false, approvedOrigin: null }], zoom: 1, sidebar: 'full', favoritesCollapsed: false })
       return `The array with "Website" gave a log line (${hub.log().trim().split('\n').at(-1)}). alpha showed with its folder name, and tabs.json became { groups: [], tabs: [alpha], zoom: 1, sidebar: 'full' }.`
     } finally {
       await hub.quit()

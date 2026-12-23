@@ -50,6 +50,7 @@ export type SavedTab = {
   groupId: GroupId | null // null means Ungrouped.
   lifecycle: Lifecycle | null
   favorite: boolean // A favorite shows in its own place and again in Favorites.
+  approvedOrigin: string | null // Only the user's approval sets it. The tab then shows this Ultimate instead of a local one.
 }
 
 /** tabs.json. One file, so that a group removal and the moves of its tabs save together. */
@@ -115,15 +116,27 @@ export type TabsState = {
   watched: Record<string, LastStatus>
   seenAt: Record<string, number> // When the user last selected each tab, in this run of the app.
   operations: Record<string, Operation>
+  remotes: Record<string, Remote> // For tabs with an approved origin. Absent until the first answer or failure.
   errors: Record<string, string> // The last failed action of each root. The next action on that root clears it.
 }
 
-export type RowLifecycle = 'running' | 'stopping' | 'closing' | 'paused' | 'starting' | 'stopped'
+/** A page opens only after its origin has answered, so a certificate or a redirect that Hub refuses never loads one. `error` is why it has not. */
+type Remote = { reached: boolean; error: string | null; pageFailedAt: number | null }
+
+// An origin can answer its status while its page never loads, so each answer must not open the page again.
+const PAGE_RETRY_MS = 30000
+
+/** `unreached` is only for a tab with an approved origin. */
+export type RowLifecycle = 'running' | 'stopping' | 'closing' | 'paused' | 'starting' | 'stopped' | 'unreached'
+
+/** Nothing runs in the tab, and Hub is not starting or stopping it, so its row is dimmed. */
+export const isDown = (lifecycle: RowLifecycle) => lifecycle === 'paused' || lifecycle === 'stopped' || lifecycle === 'unreached'
 
 export type Row = {
   root: string
   label: string
-  port: number | null
+  port: number | null // null also when the tab has an approved origin.
+  approvedOrigin: string | null
   selected: boolean
   lifecycle: RowLifecycle
   status: StatusKind | null // null while the project is not running.
@@ -159,7 +172,7 @@ export type Sidebar = {
 }
 
 export type MainArea =
-  | { kind: 'page'; root: string; port: number }
+  | { kind: 'page'; root: string; origin: string }
   | { kind: 'message'; root: string; label: string; lifecycle: Exclude<RowLifecycle, 'running'>; error: string | null }
   | { kind: 'empty' }
 
@@ -173,7 +186,10 @@ export type Command =
   | { type: 'favorite'; root: string; favorite: boolean }
   | { type: 'collapse-favorites'; collapsed: boolean }
   | { type: 'cycle'; by: 1 | -1 }
-  | { type: 'status'; root: string; port: number; since: number | undefined; status: InstanceStatus }
+  | { type: 'approve-origin'; root: string; origin: string | null } // null takes the approval back.
+  | { type: 'remote-refused'; root: string; origin: string } // It answered, but gives Hub no status. Its page can still sign in.
+  | { type: 'remote-failed'; root: string; origin: string; error: string; page: boolean } // page: the page did not load, else only a status call failed.
+  | { type: 'status'; root: string; origin: string; since: number | undefined; status: InstanceStatus }
   | { type: 'create-group'; id: GroupId; name: string }
   | { type: 'rename-group'; id: GroupId; name: string }
   | { type: 'remove-group'; id: GroupId }
@@ -230,19 +246,73 @@ export const initialState = (saved: Saved): TabsState => ({
   watched: {},
   seenAt: {},
   operations: {},
+  remotes: {},
   errors: {},
 })
 
+/** The port of the project's local Ultimate, also when the tab shows an approved origin instead. */
 export function portOf(state: TabsState, root: string): number | null {
   return state.instances.find((instance) => instance.root === root)?.port ?? null
 }
 
-/** The running project that a link goes to, so that a link from one Ultimate to another opens its tab. */
+export const localOrigin = (port: number) => `http://127.0.0.1:${port}`
+
+export const approvedOf = (state: TabsState, root: string) => state.saved.tabs.find((tab) => tab.root === root)?.approvedOrigin ?? null
+
+/** The one origin that Hub asks for a tab's status. An approved origin replaces a local Ultimate, so no lock can move the tab. */
+function originOf(state: TabsState, root: string): string | null {
+  const port = portOf(state, root)
+  return approvedOf(state, root) ?? (port === null ? null : localOrigin(port))
+}
+
+/** The one origin that a tab's page may show now, or null when it may show none. */
+export function pageOriginOf(state: TabsState, root: string): string | null {
+  return approvedOf(state, root) !== null && !state.remotes[root]?.reached ? null : originOf(state, root)
+}
+
+export type StatusTarget = { root: string; port: number } | { root: string; approvedOrigin: string }
+
+export function statusTargets(state: TabsState): StatusTarget[] {
+  return [
+    ...state.instances.filter(({ root }) => approvedOf(state, root) === null).map(({ root, port }) => ({ root, port })),
+    ...state.saved.tabs.flatMap(({ root, approvedOrigin }) => (approvedOrigin === null ? [] : [{ root, approvedOrigin }])),
+  ]
+}
+
+/**
+ * The origin in this text if a user may approve it: HTTPS on a machine's full MagicDNS name, the only names that
+ * `tailscale cert` gives a certificate for. Anything beyond the origin is refused, never dropped.
+ */
+export function tailnetOrigin(text: unknown): string | null {
+  const url = typeof text === 'string' ? URL.parse(text.trim()) : null
+  if (url?.protocol !== 'https:' || !/^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(url.hostname)) return null
+  return url.href === `${url.origin}/` ? url.origin : null
+}
+
+export type OriginRefusal = 'not-tailnet' | 'other-project'
+
+/** One origin serves one project, so two tabs can never share one. */
+export function originRefusal(tabs: readonly Pick<SavedTab, 'root' | 'approvedOrigin'>[], root: string, text: string): OriginRefusal | null {
+  const origin = tailnetOrigin(text)
+  if (origin === null) return 'not-tailnet'
+  return tabs.some((tab) => tab.root !== root && tab.approvedOrigin === origin) ? 'other-project' : null
+}
+
+/** The conversation that a page shows, as Ultimate writes it in the address, or null for any other address or origin. */
+export function conversationAt(url: string, origin: string): number | null {
+  const address = URL.parse(url)
+  const value = address?.origin === origin ? address.searchParams.get('conversation') : null
+  const id = value !== null && /^\d+$/.test(value) ? Number(value) : 0
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
+/** The project that a link goes to, so that a link from one Ultimate to another opens its tab. */
 export function rootAtUrl(state: TabsState, url: string): string | null {
   const address = URL.parse(url)
+  if (address?.protocol === 'https:') return state.saved.tabs.find((tab) => tab.approvedOrigin === address.origin)?.root ?? null
   if (address?.protocol !== 'http:' || !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(address.hostname)) return null
   const port = Number(address.port || 80)
-  return state.instances.find((instance) => instance.port === port)?.root ?? null
+  return state.instances.find((instance) => instance.port === port && approvedOf(state, instance.root) === null)?.root ?? null
 }
 
 export const folderName = (root: string) => root.split('/').pop() ?? root
@@ -258,8 +328,12 @@ export function rowLifecycle(running: boolean, record: Lifecycle | null, operati
   return record?.kind === 'paused' ? 'paused' : 'stopped'
 }
 
-const lifecycleOf = (state: TabsState, tab: SavedTab) =>
-  rowLifecycle(portOf(state, tab.root) !== null, tab.lifecycle, state.operations[tab.root])
+const lifecycleOf = (state: TabsState, tab: SavedTab): RowLifecycle =>
+  tab.approvedOrigin !== null
+    ? state.remotes[tab.root]?.reached
+      ? 'running'
+      : 'unreached'
+    : rowLifecycle(portOf(state, tab.root) !== null, tab.lifecycle, state.operations[tab.root])
 
 function statusOf(watched: LastStatus | undefined): StatusKind {
   if (!watched) return 'unknown'
@@ -271,6 +345,7 @@ function statusOf(watched: LastStatus | undefined): StatusKind {
 
 const isShown = (state: TabsState, tab: SavedTab) =>
   tab.favorite ||
+  tab.approvedOrigin !== null ||
   tab.groupId !== null ||
   tab.name !== null ||
   tab.lifecycle !== null ||
@@ -287,7 +362,8 @@ export function sidebarOf(state: TabsState): Sidebar {
         return {
           root: tab.root,
           label: labelOf(tab),
-          port: portOf(state, tab.root),
+          port: tab.approvedOrigin === null ? portOf(state, tab.root) : null,
+          approvedOrigin: tab.approvedOrigin,
           selected: tab.root === state.selected,
           lifecycle,
           status: lifecycle === 'running' ? statusOf(state.watched[tab.root]) : null,
@@ -317,10 +393,11 @@ const visibleRows = ({ groups, ungrouped }: Sidebar) => [...groups.flatMap((grou
 export function mainOf(state: TabsState): MainArea {
   const tab = state.saved.tabs.find(({ root }) => root === state.selected)
   if (!tab) return { kind: 'empty' }
-  const port = portOf(state, tab.root)
+  const origin = pageOriginOf(state, tab.root)
   const lifecycle = lifecycleOf(state, tab)
-  if (lifecycle === 'running' && port !== null) return { kind: 'page', root: tab.root, port }
-  return { kind: 'message', root: tab.root, label: labelOf(tab), lifecycle: lifecycle === 'running' ? 'stopped' : lifecycle, error: state.errors[tab.root] ?? null }
+  if (lifecycle === 'running' && origin !== null) return { kind: 'page', root: tab.root, origin }
+  const error = (lifecycle === 'unreached' ? state.remotes[tab.root]?.error : state.errors[tab.root]) ?? null
+  return { kind: 'message', root: tab.root, label: labelOf(tab), lifecycle: lifecycle === 'running' ? 'stopped' : lifecycle, error }
 }
 
 export function selectedRoot(state: TabsState): string | null {
@@ -343,14 +420,21 @@ function markSeen(state: TabsState, root: string, now: number): TabsState {
   }
 }
 
-function withStatus(state: TabsState, { root, port, since, status }: Extract<Command, { type: 'status' }>, now: number): TabsState {
-  // A slow answer can come from a port that the project has left.
-  if (portOf(state, root) !== port) return state
+function withReached({ remotes }: TabsState, root: string, now: number): TabsState['remotes'] {
+  const failedAt = remotes[root]?.pageFailedAt ?? null
+  if (failedAt !== null && now - failedAt < PAGE_RETRY_MS) return remotes
+  return { ...remotes, [root]: { reached: true, error: null, pageFailedAt: null } }
+}
+
+function withStatus(state: TabsState, { root, origin, since, status }: Extract<Command, { type: 'status' }>, now: number): TabsState {
+  // A slow answer can come from a port that the project has left, or from an origin that is no longer approved.
+  if (originOf(state, root) !== origin) return state
   const before = state.watched[root]
   // An answer that was asked before the user last selected the tab counts failures that the user has seen.
   const failures = (since ?? 0) < (state.seenAt[root] ?? 0) ? (before?.failures ?? 0) : status.failures
   const finished = before !== undefined && before.busy > 0 && status.busy === 0 && root !== state.selected
-  return { ...state, watched: { ...state.watched, [root]: { ...status, failures, done: finished || before?.done === true, answeredAt: now } } }
+  const remotes = approvedOf(state, root) === null ? state.remotes : withReached(state, root, now)
+  return { ...state, remotes, watched: { ...state.watched, [root]: { ...status, failures, done: finished || before?.done === true, answeredAt: now } } }
 }
 
 function transition(state: TabsState, command: Command, now: number): TabsState {
@@ -368,16 +452,18 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
         groupId: groupNamed(suggestedGroups, suggested?.group)?.id ?? null,
         lifecycle: null,
         favorite: false,
+        approvedOrigin: null,
       }))
+      const kept = command.fresh ? recovered(state, new Set(command.instances.map(({ root }) => root))) : tabs
+      const next = { ...state, saved: { ...state.saved, groups: suggestedGroups, tabs: [...kept, ...added] }, instances: command.instances }
       // A status belongs to one process. A stopped tab has none, and a new port is a new process.
       const watched = Object.fromEntries(
-        command.instances.flatMap(({ root, port }) => {
-          const kept = state.watched[root]
-          return portOf(state, root) === port && kept && isFresh(kept, now) ? [[root, kept]] : []
+        Object.entries(state.watched).filter(([root, status]) => {
+          const origin = originOf(next, root)
+          return origin !== null && origin === originOf(state, root) && isFresh(status, now)
         }),
       )
-      const kept = command.fresh ? recovered(state, new Set(command.instances.map(({ root }) => root))) : tabs
-      return { ...state, saved: { ...state.saved, groups: suggestedGroups, tabs: [...kept, ...added] }, instances: command.instances, watched }
+      return { ...next, watched }
     }
     case 'select':
       // A native menu can answer after its tab has left the list.
@@ -386,11 +472,11 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
       const { root, launcher } = command
       const tab = tabs.find((candidate) => candidate.root === root)
       // A stopped project gets the record that Play starts from. A running or busy one keeps what it has.
-      const startable = launcher !== null && tab?.lifecycle == null && portOf(state, root) === null && !(root in state.operations)
+      const startable = launcher !== null && tab?.lifecycle == null && tab?.approvedOrigin == null && portOf(state, root) === null && !(root in state.operations)
       const lifecycle: Lifecycle | null = startable ? { kind: 'paused', launcher } : (tab?.lifecycle ?? null)
       const next = tab
         ? tabs.map((candidate) => (candidate.root === root ? { ...candidate, lifecycle } : candidate))
-        : [...tabs, { root, name: null, groupId: null, lifecycle, favorite: false }]
+        : [...tabs, { root, name: null, groupId: null, lifecycle, favorite: false, approvedOrigin: null }]
       return selected(withTabs(next), root)
     }
     case 'rename': {
@@ -417,8 +503,21 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
       if (tabs[at].groupId === groupId && !tabs.slice(at + 1).some((tab) => tab.groupId === groupId)) return state
       return withTabs([...tabs.toSpliced(at, 1), { ...tabs[at], groupId }])
     }
+    case 'approve-origin':
+      return withApproval(state, command)
+    case 'remote-refused':
+      if (approvedOf(state, command.root) !== command.origin) return state
+      return { ...state, remotes: withReached(state, command.root, now) }
+    case 'remote-failed': {
+      const { root, origin, error, page } = command
+      // A page that has loaded connects again on its own, so a failed status call does not close it.
+      if (approvedOf(state, root) !== origin || (state.remotes[root]?.reached && !page)) return state
+      const pageFailedAt = page ? now : (state.remotes[root]?.pageFailedAt ?? null)
+      return { ...state, remotes: { ...state.remotes, [root]: { reached: false, error, pageFailedAt } } }
+    }
     case 'remove':
-      if (portOf(state, command.root) !== null || command.root in state.operations) return state
+      // A local Ultimate behind an approved origin returns as a new tab at the next scan.
+      if ((approvedOf(state, command.root) === null && portOf(state, command.root) !== null) || command.root in state.operations) return state
       return {
         ...withTabs(tabs.filter(({ root }) => root !== command.root)),
         selected: state.selected === command.root ? null : state.selected,
@@ -471,6 +570,18 @@ function transition(state: TabsState, command: Command, now: number): TabsState 
   }
 }
 
+/** What Hub knew of the tab belonged to the Ultimate it showed before, so nothing of it stays. */
+function withApproval(state: TabsState, { root, origin }: Extract<Command, { type: 'approve-origin' }>): TabsState {
+  const { tabs } = state.saved
+  if (root in state.operations || (origin !== null && originRefusal(tabs, root, origin) !== null)) return state
+  const approvedOrigin = tailnetOrigin(origin)
+  if (!tabs.some((tab) => tab.root === root) || approvedOf(state, root) === approvedOrigin) return state
+  const { [root]: _status, ...watched } = state.watched
+  const { [root]: _remote, ...remotes } = state.remotes
+  const { [root]: _error, ...errors } = state.errors
+  return { ...state, saved: { ...state.saved, tabs: tabs.map((tab) => (tab.root === root ? { ...tab, approvedOrigin } : tab)) }, watched, remotes, errors }
+}
+
 /** Selecting a tab reveals its top row. Scans and the first selection do not select, so they never expand a group. */
 function selected(state: TabsState, root: string): TabsState {
   const groupId = state.saved.tabs.find((tab) => tab.root === root)?.groupId
@@ -492,7 +603,8 @@ function recovered(state: TabsState, running: ReadonlySet<string>): SavedTab[] {
 
 function withOperation(state: TabsState, { root, id, action }: Extract<Command, { type: 'lifecycle' }>): TabsState {
   const tab = state.saved.tabs.find((candidate) => candidate.root === root)
-  if (!tab || root in state.operations) return state
+  // Hub never controls the process behind an approved origin, and must not stop a local Ultimate that the tab does not show.
+  if (!tab || tab.approvedOrigin !== null || root in state.operations) return state
   const now = lifecycleOf(state, tab)
   if (action === 'play' ? now !== 'paused' : now !== 'running') return state
   const { [root]: _cleared, ...errors } = state.errors
@@ -602,7 +714,7 @@ export function activeAfter(before: readonly SearchResult[], after: readonly Sea
 function withDefaultSelection(state: TabsState): TabsState {
   if (state.selected !== null) return state
   const sidebar = sidebarOf(state)
-  const isLive = (row: Row) => row.port !== null
+  const isLive = (row: Row) => row.port !== null || (row.approvedOrigin !== null && row.lifecycle === 'running')
   const visibleLive = visibleRows(sidebar).find(isLive)
   const collapsedLive = sidebar.groups.flatMap(({ rows }) => rows).find(isLive)
   const live = visibleLive ?? collapsedLive

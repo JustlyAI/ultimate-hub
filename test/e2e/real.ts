@@ -40,7 +40,8 @@ function coreOf(pid: number): number {
   return Number(row.trim().split(/\s+/)[0])
 }
 
-const titleHasRoot = async (page: Page, root: string) => (await page.title()).startsWith(root)
+/** Ultimate puts a dot before its title while the shown conversation is busy. */
+const titleHasRoot = async (page: Page, root: string) => (await page.title()).replace(/^● /, '').startsWith(root)
 
 export async function showProject(hub: Hub, label: string, root: string): Promise<Page> {
   await hub.select(label)
@@ -210,7 +211,7 @@ export async function runRealChecks(check: Check) {
       const page = await showProject(hub, 'alpha-proj', rootA)
       await until('page focus', async () => (await hub.focusedUrl())?.startsWith('http'))
       await hub.key('K', ['meta'])
-      const palette = page.locator('[cmdk-root]')
+      const palette = page.locator('[data-ui="palette"]')
       await palette.waitFor({ timeout: 5000 })
       await shot('07-palette.png')
       await page.keyboard.press('Escape')
