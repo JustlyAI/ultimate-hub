@@ -211,7 +211,7 @@ export async function runRealChecks(check: Check) {
       const page = await showProject(hub, 'alpha-proj', rootA)
       await until('page focus', async () => (await hub.focusedUrl())?.startsWith('http'))
       await hub.key('K', ['meta'])
-      const palette = page.locator('[cmdk-root]')
+      const palette = page.locator('[data-ui="palette"]')
       await palette.waitFor({ timeout: 5000 })
       await shot('07-palette.png')
       await page.keyboard.press('Escape')

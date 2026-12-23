@@ -237,7 +237,7 @@ export async function runSearchChecks(check: Check) {
       const realPage = await showProject(hub, 'real-proj', realRoot)
       await until('the real page has the keyboard', async () => (await hub.focusedUrl())?.startsWith('http'))
       await hub.key('K', ['meta'])
-      const palette = realPage.locator('[cmdk-root]')
+      const palette = realPage.locator('[data-ui="palette"]')
       await palette.waitFor({ timeout: 5000 })
       assert.equal((await panel(hub)).open, false)
       await shot('search-04-cmd-k-palette.png')
